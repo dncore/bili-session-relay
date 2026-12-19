@@ -1,172 +1,485 @@
-"""Local Bilibili Web session relay. Manual login, explicit maintenance, no daemon."""
+"""Local Bilibili web-session relay with on-demand pre-play renewal.
+
+No daemon, watcher, polling loop or scheduled task is installed. A dedicated
+browser profile is opened only for the duration of a login, status check or
+browser-triggered potplayer:// playback request.
+"""
 from __future__ import annotations
+
 import argparse
 import csv
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
-import sys, shutil
+import sys
 import time
 
 from .browser_api import BrowserProtocol, HOME
+from .desktop import confirm_login, show_error_for
 from .dpapi import _crypt
-from .potplayer import default_config, sync_config
-from .protocol import safe_record
+from .locking import LockTimeout, instance_lock
+from .open_flow import perform_open
+from .potplayer import default_config, launch_potplayer, sync_config
+from .protocol import cookie_value, needs_rotation, uid
 from .state import Engine, StateError
-from .vault import Vault, CorruptStore
+from .vault import CorruptStore, Vault
+
+
+class BrowserUnavailable(RuntimeError):
+    """Dedicated Chromium could not be started."""
+
 
 def default_base():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "BiliSessionRelay"
 
+
 def tighten(base):
+    base = Path(base)
     base.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        r=subprocess.run(["whoami","/user","/fo","csv","/nh"],capture_output=True,check=True)
-        sid=next(csv.reader(io.StringIO(r.stdout.decode("mbcs").strip())))[-1].strip()
-        if not sid.startswith("S-1-"): raise RuntimeError("No current-user SID")
-        acl=subprocess.run(["icacls",str(base),"/inheritance:r","/grant:r",f"*{sid}:(OI)(CI)F","*S-1-5-18:(OI)(CI)F","/Q"],capture_output=True)
-        if acl.returncode: raise RuntimeError("Cannot restrict the dedicated directory")
+        try:
+            result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, check=True)
+            sid = next(csv.reader(io.StringIO(result.stdout.decode("mbcs").strip())))[-1].strip()
+        except (OSError, subprocess.CalledProcessError, StopIteration):
+            raise RuntimeError("Cannot read current-user SID") from None
+        if not sid.startswith("S-1-"):
+            raise RuntimeError("No current-user SID")
+        acl = subprocess.run(
+            ["icacls", str(base), "/inheritance:r", "/grant:r", "*%s:(OI)(CI)F" % sid, "*S-1-5-18:(OI)(CI)F", "/Q"],
+            capture_output=True,
+        )
+        if acl.returncode:
+            raise RuntimeError("Cannot restrict the dedicated directory")
+
 
 def make_vault(base):
-    return Vault(base/"credentials.vault",encrypt=lambda b:_crypt(b,True,"user"),decrypt=lambda b:_crypt(b,False,"user"))
+    return Vault(
+        Path(base) / "credentials.vault",
+        encrypt=lambda value: _crypt(value, True, "user"),
+        decrypt=lambda value: _crypt(value, False, "user"),
+    )
+
 
 def context(pw, base, visible):
-    exe=os.environ.get("BILI_BROWSER_PATH",r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-    if not Path(exe).is_file(): raise FileNotFoundError("Chrome not found")
-    return pw.chromium.launch_persistent_context(str(base/"chromium"),executable_path=exe,headless=not visible,
-        args=["--no-first-run","--disable-extensions","--disable-sync","--disable-background-networking","--no-default-browser-check"])
+    exe = os.environ.get("BILI_BROWSER_PATH", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+    if not Path(exe).is_file():
+        raise BrowserUnavailable("Chrome not found")
+    return pw.chromium.launch_persistent_context(
+        str(Path(base) / "chromium"),
+        executable_path=exe,
+        headless=not visible,
+        args=[
+            "--no-first-run",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--no-default-browser-check",
+        ],
+    )
 
-def login(pw, base):
-    ctx=context(pw,base,True)
+
+def _close_context(ctx):
     try:
-        page=ctx.pages[0];page.goto(HOME,wait_until="domcontentloaded",timeout=45000)
-        print("专用 B 站窗口已打开；请在此扫码登录，成功后会自动关闭窗口。",flush=True)
-        happy=0
-        while True:
-            time.sleep(2)
-            try:
-                names={x["name"] for x in ctx.cookies(HOME)}
-                tok=page.evaluate("() => {const v=localStorage.getItem('ac_time_value');return typeof v==='string'&&/^[A-Za-z0-9_-]{20,256}$/.test(v);}")
-            except Exception:
-                break
-            happy=happy+1 if {"SESSDATA","DedeUserID","bili_jct"}<=names and tok is True else 0
-            if happy>=2: break
-    finally:
-        try:ctx.close()
-        except Exception:pass
+        ctx.close()
+    except Exception:
+        pass
+
+
+def wait_for_login(ctx, page):
+    happy = 0
+    while True:
+        time.sleep(2)
+        try:
+            if not ctx.pages:
+                return False
+            names = {row["name"] for row in ctx.cookies(HOME)}
+            token_ok = page.evaluate(
+                "() => {const v=localStorage.getItem('ac_time_value');"
+                "return typeof v==='string' && /^[A-Za-z0-9_-]{20,256}$/.test(v);}"
+            )
+        except Exception:
+            return False
+        happy = happy + 1 if {"SESSDATA", "DedeUserID", "bili_jct"} <= names and token_ok is True else 0
+        if happy >= 2:
+            return True
+
+
+def valid_initial_snapshot(snap):
+    if not isinstance(snap, dict) or needs_rotation(snap.get("status")) is None:
+        return False
+    jar = snap.get("jar")
+    if not isinstance(jar, dict) or not isinstance(jar.get("header"), str) or not isinstance(jar.get("pairs"), list):
+        return False
+    try:
+        account = uid(jar["header"])
+    except ValueError:
+        return False
+    if not snap.get("token") or snap.get("account") != account:
+        return False
+    return all(cookie_value(jar, name) for name in ("SESSDATA", "bili_jct", "DedeUserID"))
+
+
+def login_snapshot(api, attempts=4):
+    for index in range(attempts):
+        try:
+            snap = api.snapshot()
+        except Exception:
+            snap = None
+        if valid_initial_snapshot(snap):
+            return snap
+        if index + 1 < attempts:
+            time.sleep(0.8)
+    return None
+
 
 def export_session(base, record, config, no_sync):
-    if no_sync: return "disabled"
+    if no_sync:
+        return "disabled"
     if not record.get("verified") or record.get("pending") is not None:
         return "not-confirmed"
-    if config is None: return "config-not-found"
+    if config is None:
+        return "config-not-found"
     try:
-        return sync_config(config, record["jar"]["header"], backup_dir=base/"backups")
+        return sync_config(config, record["jar"]["header"], backup_dir=Path(base) / "backups")
     except (OSError, ValueError):
         return "failed"
 
-def finish(base, record, config, no_sync):
-    sync=export_session(base,record,config,no_sync)
-    state="ready" if record.get("verified") and record.get("pending") is None else "pending"
-    return {"state":state,"generation":record["generation"],"sync":sync}
+
+def complete_status(base, record, config, no_sync):
+    sync = export_session(base, record, config, no_sync)
+    state = "ready" if record.get("verified") and record.get("pending") is None else "pending"
+    ok = sync in {"updated", "unchanged"} or (no_sync and sync == "disabled")
+    if not ok:
+        state = "sync-failed"
+    return (0 if ok else 5), {"state": state, "generation": record["generation"], "sync": sync}
+
 
 def confirm_now(api, engine):
-    pending=engine.read()["pending"]
-    reply=api.confirm(pending["old_token"])
-    after=api.snapshot()
-    answer=engine.after_confirm(after,reply)
-    if answer=="ready": return "ready",engine.read()
-    return answer,None
+    pending = engine.read()["pending"]
+    try:
+        reply = api.confirm(pending["old_token"])
+        after = api.snapshot()
+    except Exception:
+        return "status-unconfirmed", None
+    answer = engine.after_confirm(after, reply)
+    if answer == "ready":
+        return "ready", engine.read()
+    return answer, None
+
+
+def maintain_api(api, base, engine, config, no_sync):
+    try:
+        snap = api.snapshot()
+    except Exception:
+        return 4, {"state": "status-unconfirmed"}
+    existing = engine.read()
+    if existing is None:
+        try:
+            record = engine.start(snap)
+        except (StateError, ValueError):
+            return 3, {"state": "login-required"}
+        return complete_status(base, record, config, no_sync)
+
+    decision = engine.evaluate(snap.get("status"))
+    if decision == "pending":
+        resumed = engine.resume(snap)
+        if resumed == "needs-confirm":
+            answer, record = confirm_now(api, engine)
+            if record is not None:
+                return complete_status(base, record, config, no_sync)
+            return 2, {"state": answer}
+        return (3 if resumed == "authorization-revoked" else 2), {"state": resumed}
+    if decision in {"expired", "login-required"}:
+        return 3, {"state": decision}
+    if decision == "unknown":
+        return 4, {"state": "status-unconfirmed"}
+    if decision == "current":
+        try:
+            record = engine.observe_current(snap)
+        except StateError:
+            return 3, {"state": "login-required"}
+        return complete_status(base, record, config, no_sync)
+
+    # decision == rotate. The timestamp is from the same status response that
+    # asked for a refresh, saving a redundant browser round-trip on click.
+    before = snap
+    challenge = api.challenge(before.get("timestamp"))
+    try:
+        engine.before_exchange(before, challenge)
+    except StateError:
+        return 2, {"state": "rotation-refused"}
+    reply = api.exchange(before["token"], challenge)
+    try:
+        after = api.snapshot()
+    except Exception:
+        return 4, {"state": "status-unconfirmed"}
+    try:
+        outcome = engine.after_exchange(after, reply)
+    except StateError:
+        return 2, {"state": "identity-mismatch"}
+    if outcome == "confirm":
+        answer, record = confirm_now(api, engine)
+        if record is not None:
+            return complete_status(base, record, config, no_sync)
+        return 2, {"state": answer}
+    return (3 if outcome == "authorization-revoked" else 2), {"state": outcome}
+
 
 def maintain(pw, base, engine, config, no_sync):
-    ctx=context(pw,base,False)
+    ctx = context(pw, base, False)
     try:
-        api=BrowserProtocol(ctx.pages[0]); snap=api.snapshot()
-        existing=engine.read()
-        if existing is None:
-            try: rec=engine.start(snap)
-            except (StateError,ValueError): return 3,{"state":"login-required"}
-            out=finish(base,rec,config,no_sync);return 0,out
-        decision=engine.evaluate(snap.get("status"))
-        if decision=="pending":
-            resumed=engine.resume(snap)
-            if resumed=="needs-confirm":
-                answer,rec=confirm_now(api,engine)
-                if rec is not None:
-                    out=finish(base,rec,config,no_sync);return 0,out
-                return 2,{"state":answer}
-            return 3 if resumed=="authorization-revoked" else 2,{"state":resumed}
-        if decision in {"expired","login-required"}:
-            return 3,{"state":decision}
-        if decision=="unknown": return 4,{"state":"status-unconfirmed"}
-        if decision=="current":
-            try: rec=engine.observe_current(snap)
-            except StateError: return 3,{"state":"login-required"}
-            out=finish(base,rec,config,no_sync);return 0,out
-        # decision == rotate
-        before=api.snapshot()
-        challenge=api.challenge(before.get("timestamp"))
-        try: engine.before_exchange(before,challenge)
-        except StateError: return 2,{"state":"rotation-refused"}
-        reply=api.exchange(before["token"],challenge)
-        after=api.snapshot()
-        try: outcome=engine.after_exchange(after,reply)
-        except StateError: return 2,{"state":"identity-mismatch"}
-        if outcome=="confirm":
-            answer,rec=confirm_now(api,engine)
-            if rec is not None:
-                out=finish(base,rec,config,no_sync);return 0,out
-            return 2,{"state":answer}
-        return (3 if outcome=="authorization-revoked" else 2),{"state":outcome}
-    finally:ctx.close()
+        return maintain_api(BrowserProtocol(ctx.pages[0]), base, engine, config, no_sync)
+    finally:
+        _close_context(ctx)
+
+
+def login_session(pw, base, vault, engine, config, *, relogin, no_sync):
+    ctx = context(pw, base, True)
+    try:
+        page = ctx.pages[0]
+        page.goto(HOME, wait_until="domcontentloaded", timeout=45000)
+        if sys.stdout is not None:
+            print("专用 B 站窗口已打开；请在此扫码登录，成功后会自动关闭窗口。", flush=True)
+        if not wait_for_login(ctx, page):
+            return 3, {"state": "login-cancelled"}
+        api = BrowserProtocol(page)
+        snap = login_snapshot(api)
+        if snap is None:
+            return 3, {"state": "login-incomplete"}
+        if relogin and engine.read() is not None:
+            if vault.path.exists():
+                backups = Path(base) / "backups"
+                backups.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(vault.path, backups / ("credentials.vault.before-relogin-%s.bin" % int(time.time())))
+            vault.remove(engine.profile)
+        if engine.read() is None:
+            try:
+                engine.start(snap)
+            except (StateError, ValueError):
+                return 3, {"state": "login-incomplete"}
+        return maintain_api(api, base, engine, config, no_sync)
+    finally:
+        _close_context(ctx)
+
+
+def status_mode(pw, base):
+    ctx = context(pw, base, False)
+    try:
+        try:
+            snap = BrowserProtocol(ctx.pages[0]).snapshot()
+        except Exception:
+            return 4, {"state": "status-unconfirmed"}
+        status = snap["status"] or {}
+        data = snap["status"].get("data") if isinstance(snap["status"], dict) else None
+        return 0, {
+            "state": "authenticated" if status.get("code") == 0 else "not-authenticated",
+            "refresh": data.get("refresh") if isinstance(data, dict) else None,
+            "token_present": bool(snap["token"]),
+            "cookie_present": bool(snap["jar"]),
+        }
+    finally:
+        _close_context(ctx)
+
 
 def print_safe(status, code):
-    print(json.dumps({"exit":code,**status},ensure_ascii=False),flush=True)
+    line = json.dumps({"exit": code, **status}, ensure_ascii=False)
+    if sys.stdout is not None:
+        print(line, flush=True)
 
-def main(argv=None):
-    ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode",choices=["login","status","maintain","export"])
-    ap.add_argument("--base",type=Path,default=default_base())
-    ap.add_argument("--profile",default="main")
-    ap.add_argument("--config",type=Path,default=None,help="PotPlayer Bilibili_Config.json (auto-detected if omitted)")
-    ap.add_argument("--no-sync",action="store_true"); ap.add_argument("--relogin",action="store_true")
-    args=ap.parse_args(argv)
-    base=args.base.expanduser().resolve()
-    if base==base.anchor or base.is_file(): raise SystemExit("Specify a dedicated data directory")
-    config=args.config.resolve() if args.config else default_config()
-    try: tighten(base); vault=make_vault(base); engine=Engine(vault,args.profile)
-    except (OSError,RuntimeError,ValueError): print_safe({"state":"storage-unavailable"},5);return 5
-    if args.mode=="export":
-        try: rec=engine.read()
-        except CorruptStore: print_safe({"state":"invalid-vault"},5);return 5
-        if rec is None:print_safe({"state":"login-required"},3);return 3
-        sync=export_session(base,rec,config,args.no_sync);code=0 if sync in {"updated","unchanged","disabled"} else 5
-        print_safe({"state":"ready" if rec.get("verified") else "expired","sync":sync},code);return code
+
+def record_run_log(base, status, code):
+    try:
+        base = Path(base)
+        if not base.exists():
+            return
+        logs = base / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        path = logs / "on-demand.log"
+        if path.exists() and path.stat().st_size > 1048576:
+            try:
+                os.replace(path, logs / "on-demand.old.log")
+            except OSError:
+                pass
+        row = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "exit": code,
+            "state": status.get("state"),
+            "generation": status.get("generation"),
+            "sync": status.get("sync"),
+            "launched": status.get("launched"),
+            "mode": status.get("mode"),
+        }
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _fail_open(base, status, code, notify):
+    record_run_log(base, status, code)
+    if notify and code != 0:
+        try:
+            show_error_for(status)
+        except Exception:
+            pass
+    print_safe(status, code)
+    return code
+
+
+def _open_with_browser(args, base, vault, engine, config):
     try:
         from playwright.sync_api import sync_playwright, Error as BrowserError
     except ImportError:
-        print_safe({"state":"playwright-missing"},5);return 5
+        return 5, {"state": "playwright-missing"}
     try:
         with sync_playwright() as pw:
-            if args.mode=="login":
-                login(pw,base)
-                if args.relogin and vault.path.exists():
-                    backup=base/"backups"; backup.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(vault.path,backup/("credentials.vault.before-relogin-"+str(int(time.time()))+".bin"))
-                    vault.remove(args.profile)
-            if args.mode=="status":
-                ctx=context(pw,base,False)
-                try:
-                    s=BrowserProtocol(ctx.pages[0]).snapshot(); st=s["status"] or {}
-                    data=s["status"].get("data") if isinstance(s["status"],dict) else None
-                    print_safe({"state":"authenticated" if st.get("code")==0 else "not-authenticated","refresh":data.get("refresh") if isinstance(data,dict) else None,"token_present":bool(s["token"]),"cookie_present":bool(s["jar"])},0);return 0
-                finally:ctx.close()
-            code,star=maintain(pw,base,engine,config,args.no_sync);print_safe(star,code);return code
-    except BrowserError:
-        print_safe({"state":"browser-unavailable"},4);return 4
-    except (CorruptStore,ValueError):
-        print_safe({"state":"invalid-vault"},5);return 5
+            def maintain_once():
+                return maintain(pw, base, engine, config, args.no_sync)
 
-if __name__=="__main__":raise SystemExit(main())
+            def login_once():
+                return login_session(pw, base, vault, engine, config, relogin=True, no_sync=args.no_sync)
+
+            ask = (lambda _state: confirm_login()) if args.notify else None
+            return perform_open(
+                args.target,
+                maintain_once=maintain_once,
+                login_once=login_once,
+                launch=launch_potplayer,
+                ask_login=ask,
+            )
+    except (BrowserError, BrowserUnavailable):
+        return 4, {"state": "browser-unavailable"}
+    except (CorruptStore, ValueError):
+        return 5, {"state": "invalid-vault"}
+
+
+def open_url_mode(args, base, config):
+    if not args.target:
+        return _fail_open(base, {"state": "unsupported-url", "launched": False}, 2, args.notify)
+    try:
+        with instance_lock(base, timeout=args.lock_timeout):
+            try:
+                tighten(base)
+                vault = make_vault(base)
+                engine = Engine(vault, args.profile)
+            except (OSError, RuntimeError, ValueError, CorruptStore):
+                code, status = 5, {"state": "storage-unavailable", "launched": False}
+            else:
+                try:
+                    code, status = _open_with_browser(args, base, vault, engine, config)
+                except Exception:
+                    code, status = 5, {"state": "internal-error", "launched": False}
+    except LockTimeout:
+        code, status = 5, {"state": "busy", "launched": False}
+    return _fail_open(base, status, code, args.notify)
+
+
+def _regular_locked(args, base, config):
+    try:
+        tighten(base)
+        vault = make_vault(base)
+        engine = Engine(vault, args.profile)
+    except (OSError, RuntimeError, ValueError, CorruptStore):
+        return 5, {"state": "storage-unavailable"}
+    if args.mode == "export":
+        try:
+            record = engine.read()
+        except CorruptStore:
+            return 5, {"state": "invalid-vault"}
+        if record is None:
+            return 3, {"state": "login-required"}
+        sync = export_session(base, record, config, args.no_sync)
+        code = 0 if sync in {"updated", "unchanged", "disabled"} else 5
+        return code, {"state": "ready" if record.get("verified") else "expired", "sync": sync}
+    try:
+        from playwright.sync_api import sync_playwright, Error as BrowserError
+    except ImportError:
+        return 5, {"state": "playwright-missing"}
+    try:
+        with sync_playwright() as pw:
+            if args.mode == "login":
+                return login_session(pw, base, vault, engine, config, relogin=args.relogin, no_sync=args.no_sync)
+            if args.mode == "status":
+                return status_mode(pw, base)
+            return maintain(pw, base, engine, config, args.no_sync)
+    except (BrowserError, BrowserUnavailable):
+        return 4, {"state": "browser-unavailable"}
+    except (CorruptStore, ValueError):
+        return 5, {"state": "invalid-vault"}
+
+
+def regular_mode(args, base, config):
+    try:
+        with instance_lock(base, timeout=args.lock_timeout):
+            code, status = _regular_locked(args, base, config)
+    except LockTimeout:
+        code, status = 5, {"state": "busy"}
+    print_safe(status, code)
+    return code
+
+
+def handler_mode(args, base):
+    try:
+        with instance_lock(base, timeout=args.lock_timeout):
+            tighten(base)
+            from . import handler
+            if args.mode == "install-handler":
+                python_exe = sys.executable
+                if os.name == "nt":
+                    candidate = Path(python_exe).with_name("pythonw.exe")
+                    if candidate.is_file():
+                        python_exe = str(candidate)
+                entry = Path(__file__).resolve().parents[1] / "tools" / "potplayer_handler.py"
+                code, status = 0, handler.install_handler(base, python_exe, entry)
+            else:
+                code, status = 0, handler.uninstall_handler(base)
+    except LockTimeout:
+        code, status = 5, {"state": "busy"}
+    except (OSError, ValueError, RuntimeError) as exc:
+        code, status = 5, {"state": "handler-failed", "detail": str(exc)}
+    print_safe(status, code)
+    return code
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "mode",
+        choices=["login", "status", "maintain", "export", "open-url", "install-handler", "uninstall-handler"],
+    )
+    parser.add_argument("target", nargs="?", help="potplayer://... or http(s) URL for open-url")
+    parser.add_argument("--base", type=Path, default=default_base())
+    parser.add_argument("--profile", default="main")
+    parser.add_argument("--config", type=Path, default=None, help="PotPlayer Bilibili_Config.json (auto-detected if omitted)")
+    parser.add_argument("--no-sync", action="store_true")
+    parser.add_argument("--relogin", action="store_true")
+    parser.add_argument("--notify", action="store_true", help="show native dialogs for protocol failures/login")
+    parser.add_argument("--lock-timeout", type=float, default=45.0)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    parse = getattr(parser, "parse_intermixed_args", parser.parse_args)
+    args = parse(argv)
+    try:
+        base = args.base.expanduser().resolve()
+    except OSError:
+        print_safe({"state": "invalid-base"}, 2)
+        return 2
+    if base == base.anchor or base.is_file():
+        print_safe({"state": "invalid-base"}, 2)
+        return 2
+    config = args.config.expanduser().resolve() if args.config else default_config()
+    if args.mode == "open-url":
+        return open_url_mode(args, base, config)
+    if args.mode in {"install-handler", "uninstall-handler"}:
+        return handler_mode(args, base)
+    return regular_mode(args, base, config)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

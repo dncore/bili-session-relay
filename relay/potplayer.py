@@ -1,13 +1,14 @@
 """Minimal, explicit export of the confirmed cookie to PotPlayer's selected JSON settings.
 
-This is intentionally only a settings writer. It does not contain Bilibili
-parsing or PotPlayer playback logic. Existing non-cookie text is left intact.
+This is intentionally only a settings writer and launcher. It does not contain
+Bilibili parsing or PotPlayer playback logic. Existing non-cookie text is left intact.
 """
 from __future__ import annotations
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 COOKIE_PATTERN = re.compile(r'("cookie"\s*:\s*)"(?:[^"\\]|\\.)*"')
@@ -15,13 +16,36 @@ COOKIE_PATTERN = re.compile(r'("cookie"\s*:\s*)"(?:[^"\\]|\\.)*"')
 
 def default_config():
     candidates = []
+    configured = os.environ.get("BILI_POTPLAYER_CONFIG")
+    if configured:
+        candidates.append(Path(configured))
     for env in ("ProgramFiles", "ProgramFiles(x86)"):
         if os.environ.get(env):
             candidates.append(Path(os.environ[env]) / "DAUM" / "PotPlayer" / "Extension" / "Media" / "PlayParse" / "Bilibili_Config.json")
-    configured = os.environ.get("BILI_POTPLAYER_CONFIG")
-    if configured:
-        candidates.insert(0, Path(configured))
     return next((p for p in candidates if p.is_file()), None)
+
+
+def default_executable():
+    configured = os.environ.get("BILI_POTPLAYER_EXE")
+    if configured:
+        return Path(configured)
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(env):
+            candidate = Path(os.environ[env]) / "DAUM" / "PotPlayer" / "PotPlayerMini64.exe"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def launch_potplayer(argument, *, executable=None, spawn=None):
+    """Launch PotPlayer directly with one pre-built argument (no shell)."""
+    if not isinstance(argument, str) or not argument or "\x00" in argument:
+        raise ValueError("Invalid playback argument")
+    exe = Path(executable) if executable is not None else default_executable()
+    if exe is None or not exe.is_file():
+        raise FileNotFoundError("PotPlayerMini64.exe not found")
+    runner = spawn or subprocess.Popen
+    return runner([str(exe), argument], shell=False, close_fds=True)
 
 
 def _parse_allow_comments(text):
