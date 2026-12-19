@@ -70,3 +70,18 @@ class Vault:
         finally:
             if os.path.exists(staged):
                 os.unlink(staged)
+
+    def remove(self, profile):
+        """Explicit operator reset; callers should back up the vault first."""
+        records = self._rows()
+        if profile in records:
+            del records[profile]
+            payload = json.dumps({"schema": SCHEMA, "sessions": records}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            encrypted = b"BSR1!" + self.encrypt(payload)
+            fd, staged = tempfile.mkstemp(prefix=self.path.name + ".", suffix=".tmp", dir=self.path.parent)
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(encrypted); out.flush(); os.fsync(out.fileno())
+                os.replace(staged, self.path)
+            finally:
+                if os.path.exists(staged): os.unlink(staged)

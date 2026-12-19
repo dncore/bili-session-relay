@@ -1,104 +1,149 @@
-"""Clean-room, interactive implementation of the Bilibili web refresh endpoints.
-The transport is owned Chromium, never a daily browser profile.
-"""
+"""Chromium transport for the web session renewal. All requests use a dedicated browser jar."""
+
 from __future__ import annotations
-import hashlib
+
 import json
+import re
 import time
 from urllib.parse import urlencode, urlsplit
-from .protocol import clean_jar, error_code, uid
+from .protocol import clean_jar
 
 HOME = "https://www.bilibili.com/"
 INFO = "https://passport.bilibili.com/x/passport-login/web/cookie/info"
 EXCHANGE = "https://passport.bilibili.com/x/passport-login/web/cookie/refresh"
 CONFIRM = "https://passport.bilibili.com/x/passport-login/web/confirm/refresh"
 CHALLENGE = "https://www.bilibili.com/correspond/1/"
-# Public verification key published in the community reverse-engineering note
-# (bilibili-API-collect, Web Cookie refresh). Not extracted from player source.
-_RSA_N = 77412408823850832535657297344502072614562320016317257338015271798553935215879259658829754601255213593431701527641885378508182559489605996920874792382758612650618957269964562907466654421611990353888918985369277127721191166191279205834292578815802372585815510125901188278702519948423046301107536922239665813201
-_RSA_E = 65537
 
 
-def parse_url(url: str):
-    p=urlsplit(url)
-    if not (p.username is None and p.password is None and p.port in {None,443} and p.scheme=="https" and p.hostname in {"www.bilibili.com","passport.bilibili.com"}):
-        raise ValueError("Unexpected authentication URL")
-    return p
-
-
-def _query(values: dict[str, str]) -> str:
-    return urlencode(values)
-
-
-def challenge_file(url: str, now_ms: int) -> str:
-    """Return a Bilibili correspond URL. Public-key encrypt operation is directly in the browser."""
-    p=parse_url(url)
-    if p.hostname!="www.bilibili.com" or p.path not in {"/","/index.html"}: raise ValueError("Challenge must use Bilibili web origin")
-    return CHALLENGE
-
-
-def _json(response):
-    if not isinstance(response,dict) or response.get("http") != 200:
+def _json(reply):
+    if not isinstance(reply, dict) or reply.get("http") != 200:
         return None
-    try: obj=json.loads(response["text"])
-    except (ValueError,TypeError): return None
-    return obj if isinstance(obj,dict) else None
+    try:
+        value = json.loads(reply["text"])
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 class BrowserProtocol:
-    """Browser adapter exposes the two network operations, no player/session code."""
     def __init__(self, page, *, timeout_ms=30000):
-        self.page,self.timeout_ms=page,timeout_ms
+        self.page, self.timeout_ms = page, timeout_ms
 
     def status(self):
-        response=self.page.goto(INFO,wait_until="domcontentloaded",timeout=self.timeout_ms)
-        if self.page.url != INFO: return None
-        return self.page.evaluate("""() => {try{return JSON.parse(document.body.innerText)}catch{return null}}""")
+        try:
+            self.page.goto(INFO, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self.page.url != INFO:
+                return None
+            body = self.page.evaluate("() => {try {return JSON.parse(document.body.innerText)} catch(_) {return null}}")
+        except Exception:
+            return None
+        return body if isinstance(body, dict) else None
 
     def go_home(self):
-        r=self.page.goto(HOME,wait_until="domcontentloaded",timeout=self.timeout_ms)
-        if self.page.url != HOME: raise ValueError("Home origin changed")
+        r = self.page.goto(HOME, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        if r is None or r.status != 200:
+            raise ValueError("Bilibili home unavailable")
 
     def cookies(self):
         return clean_jar(self.page.context.cookies(HOME))
 
+    def expires(self):
+        rows = self.page.context.cookies(HOME)
+        return next((float(x.get("expires") or 0) for x in rows if x["name"] == "SESSDATA"), 0.0)
+
     def refresh_token(self):
-        token=self.page.evaluate("""() => {const v=localStorage.getItem('ac_time_value');return typeof v==='string' && /^[a-zA-Z0-9_-]{20,256}$/.test(v) ? v : '';}""")
-        if not isinstance(token,str): raise ValueError("Invalid token storage")
-        return token
+        value = self.page.evaluate("() => {const v=localStorage.getItem('ac_time_value'); return typeof v==='string' && /^[a-zA-Z0-9_-]{20,256}$/.test(v) ? v : '';}")
+        return value if isinstance(value, str) else ""
 
-    def browser_fetch(self,url:str,values=None):
-        if url not in (EXCHANGE,CONFIRM): raise ValueError("Not an allowed refresh operation")
-        body=_query(values) if values is not None else None
-        return self.page.evaluate("""async ([url,body]) => {try{
-          const r=await fetch(url,{method:'POST',credentials:'include',redirect:'error',cache:'no-store',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
-          return {http:r.status,text:await r.text()};
-        }catch(_){return {http:0}}}""",[url,body])
-
-    def challenge(self):
-        # Use the owned Bilibili page rather than an HTTP client. The nonce stays memory-only.
+    def snapshot(self):
+        status = self.status()
+        if status is None:
+            return {"status": None, "jar": None, "token": "", "expires": 0.0, "account": "", "timestamp": None}
+        if status.get("code") != 0:
+            return {"status": status, "jar": None, "token": "", "expires": 0.0, "account": "", "timestamp": None}
         self.go_home()
-        key={"kty":"RSA","n":base64url(_RSA_N),"e":base64url(_RSA_E),"alg":"RSA-OAEP-256","ext":True,"key_ops":["encrypt"]}
-        digest=self.page.evaluate("""async ([k,m]) => {
-          const key=await crypto.subtle.importKey('jwk',k,{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
-          const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'RSA-OAEP'},key,new TextEncoder().encode(m)));
-          return Array.from(cipher,b=>b.toString(16).padStart(2,'0')).join('');
-        }""",[key,"refresh_"+str(int(time.time()*1000))])
-        url=urlsplit(challenge_file(HOME,0))
-        self.page.goto(url._replace(path=url.path+digest).geturl(),wait_until="domcontentloaded",timeout=self.timeout_ms)
-        parse_url(self.page.url)
-        v=self.page.locator("#1-name").all_text_contents()
-        return v[0].strip() if len(v)==1 else ""
+        jar = self.cookies()
+        return {"status": status, "jar": jar, "token": self.refresh_token(), "expires": self.expires(), "account": _account(jar["header"]), "timestamp": (status.get("data") or {}).get("timestamp")}
 
-    def exchange(self,token,challenge):
-        c={x["name"]:x["value"] for x in self.cookies()["pairs"]}
-        return self.browser_fetch(EXCHANGE,{"csrf":c.get("bili_jct",""),"refresh_csrf":challenge,"source":"main_web","refresh_token":token})
+    def _fetch(self, url, fields):
+        if url not in (EXCHANGE, CONFIRM):
+            raise ValueError("Endpoint outside the renewal allow-list")
+        body = urlencode(fields)
+        reply = self.page.evaluate("""async ([url, body]) => {try {
+            const r = await fetch(url, {method:'POST', credentials:'include', redirect:'error', cache:'no-store', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body});
+            return {http:r.status, text:await r.text()};
+        } catch(_) {return {http:0}}}""", [url, body])
+        return _json(reply)
 
-    def confirm(self,old_token):
-        c={x["name"]:x["value"] for x in self.cookies()["pairs"]}
-        return self.browser_fetch(CONFIRM,{"csrf":c.get("bili_jct",""),"refresh_token":old_token})
+    def challenge(self, stamp):
+        """Ask the official browser-side helper for a one-time fresh challenge."""
+        self.go_home()
+        if type(stamp) is not int or stamp < 10**12 or stamp > 10**14:
+            return ""
+        script = """
+        async (stamp) => {
+          try {
+            const ensure = () => new Promise((ok, no) => {
+              const s = document.createElement('script');
+              s.src = 'https://s1.hdslb.com/bfs/static/jinkela/long/wasm/wasm_ras_umd.js';
+              s.onload = ok; s.onerror = no; document.head.appendChild(s);
+            });
+            if (!window.wasmInit) await ensure();
+            const helper = window.wasmInit;
+            if (!helper || typeof helper.encrypt !== 'function') return '';
+            await helper.default();
+            const text = 'refresh_' + stamp;
+            let hex = '';
+            for (let i = 0; i < text.length; i++) hex += text.charCodeAt(i).toString(16).padStart(2, '0');
+            const value = helper.encrypt({data: hex, digest: 'SHA256'});
+            return typeof value === 'string' ? value : '';
+          } catch (_) { return ''; }
+        }"""
+        try:
+            path = self.page.evaluate(script, stamp)
+            if not isinstance(path, str) or len(path) != 256 or any(c not in "0123456789abcdef" for c in path):
+                return ""
+            r = self.page.goto(CHALLENGE + path, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if r is None or r.status != 200 or self.page.url != CHALLENGE + path:
+                return ""
+            rows = self.page.locator('[id="1-name"]').all_text_contents()
+        except Exception:
+            return ""
+        if len(rows) != 1:
+            return ""
+        value = rows[0].strip()
+        return value if re.fullmatch(r"[A-Za-z0-9]{32}", value) else ""
+    def exchange(self, old_token, challenge):
+        current = self.cookies()
+        csrf = _cookie(current, "bili_jct")
+        if not _cookie(current, "DedeUserID") or not csrf or not old_token or not challenge:
+            return None
+        if self.refresh_token() != old_token:
+            return None
+        reply = self._fetch(EXCHANGE, {"csrf": csrf, "refresh_csrf": challenge, "source": "main_web", "refresh_token": old_token})
+        if reply is not None and reply.get("code") == 0:
+            token = (reply.get("data") or {}).get("refresh_token")
+            if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{20,256}", token):
+                setter = """token => {localStorage.setItem('ac_time_value', token); return localStorage.getItem('ac_time_value') === token;}"""
+                try:
+                    if self.page.evaluate(setter, token) is not True:
+                        return reply
+                except Exception:
+                    pass
+        return reply
+
+    def confirm(self, old_token):
+        current = self.cookies()
+        csrf = _cookie(current, "bili_jct")
+        if not _cookie(current, "DedeUserID") or not csrf or not old_token:
+            return None
+        return self._fetch(CONFIRM, {"csrf": csrf, "refresh_token": old_token})
 
 
-def base64url(n:int) -> str:
-    import base64
-    return base64.urlsafe_b64encode(n.to_bytes((n.bit_length()+7)//8,"big")).decode("ascii").rstrip("=")
+def _cookie(jar, name):
+    return next((x["value"] for x in jar["pairs"] if x["name"] == name), "")
+
+
+def _account(header):
+    m = re.search(r"(?:^|;\s*)DedeUserID=(\d{3,24})(?:;|$)", header)
+    return m.group(1) if m else ""
