@@ -42,6 +42,7 @@ from .potplayer import (
     sync_danmaku_config,
 )
 from .protocol import cookie_value, needs_rotation, uid
+from .qr_login import HeadlessQrLogin, LOGIN_URL, QrLoginWindow, QrUiUnavailable, REQUIRED_COOKIES, TOKEN_SCRIPT
 from .state import Engine, StateError
 from .vault import CorruptStore, Vault
 
@@ -106,6 +107,41 @@ def _close_context(ctx):
         pass
 
 
+def login_cookies_present(ctx):
+    try:
+        names = {row["name"] for row in ctx.cookies(HOME)}
+    except Exception:
+        return False
+    return set(REQUIRED_COOKIES) <= names
+
+
+def login_token_present(page):
+    try:
+        if not str(page.url).startswith(HOME):
+            return False
+        return page.evaluate(TOKEN_SCRIPT) is True
+    except Exception:
+        return False
+
+
+def session_logged_in(ctx, page):
+    return login_cookies_present(ctx) and login_token_present(page)
+
+
+def quick_login_ready(ctx, page, attempts=2, delay=0.45):
+    happy = 0
+    for index in range(max(1, attempts)):
+        if session_logged_in(ctx, page):
+            happy += 1
+            if happy >= 2:
+                return True
+        else:
+            happy = 0
+        if index + 1 < attempts:
+            time.sleep(delay)
+    return False
+
+
 def wait_for_login(ctx, page):
     happy = 0
     while True:
@@ -113,14 +149,10 @@ def wait_for_login(ctx, page):
         try:
             if not ctx.pages:
                 return False
-            names = {row["name"] for row in ctx.cookies(HOME)}
-            token_ok = page.evaluate(
-                "() => {const v=localStorage.getItem('ac_time_value');"
-                "return typeof v==='string' && /^[A-Za-z0-9_-]{20,256}$/.test(v);}"
-            )
+            ok = session_logged_in(ctx, page)
         except Exception:
             return False
-        happy = happy + 1 if {"SESSDATA", "DedeUserID", "bili_jct"} <= names and token_ok is True else 0
+        happy = happy + 1 if ok else 0
         if happy >= 2:
             return True
 
@@ -274,7 +306,29 @@ def maintain(pw, base, engine, config, no_sync):
         _close_context(ctx)
 
 
-def login_session(pw, base, vault, engine, config, *, relogin, no_sync):
+LOGIN_FALLBACK = object()
+
+
+def _finish_login(base, vault, engine, config, page, *, relogin, no_sync):
+    api = BrowserProtocol(page)
+    snap = login_snapshot(api)
+    if snap is None:
+        return 3, {"state": "login-incomplete"}
+    if relogin and engine.read() is not None:
+        if vault.path.exists():
+            backups = Path(base) / "backups"
+            backups.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(vault.path, backups / ("credentials.vault.before-relogin-%s.bin" % int(time.time())))
+        vault.remove(engine.profile)
+    if engine.read() is None:
+        try:
+            engine.start(snap)
+        except (StateError, ValueError):
+            return 3, {"state": "login-incomplete"}
+    return maintain_api(api, base, engine, config, no_sync)
+
+
+def _login_visible(pw, base, vault, engine, config, *, relogin, no_sync):
     ctx = context(pw, base, True)
     try:
         page = ctx.pages[0]
@@ -283,24 +337,57 @@ def login_session(pw, base, vault, engine, config, *, relogin, no_sync):
             print("专用 B 站窗口已打开；请在此扫码登录，成功后会自动关闭窗口。", flush=True)
         if not wait_for_login(ctx, page):
             return 3, {"state": "login-cancelled"}
-        api = BrowserProtocol(page)
-        snap = login_snapshot(api)
-        if snap is None:
-            return 3, {"state": "login-incomplete"}
-        if relogin and engine.read() is not None:
-            if vault.path.exists():
-                backups = Path(base) / "backups"
-                backups.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(vault.path, backups / ("credentials.vault.before-relogin-%s.bin" % int(time.time())))
-            vault.remove(engine.profile)
-        if engine.read() is None:
-            try:
-                engine.start(snap)
-            except (StateError, ValueError):
-                return 3, {"state": "login-incomplete"}
-        return maintain_api(api, base, engine, config, no_sync)
+        return _finish_login(base, vault, engine, config, page, relogin=relogin, no_sync=no_sync)
     finally:
         _close_context(ctx)
+
+
+def existing_session_valid(page):
+    """Confirm an apparently logged-in dedicated profile with Bilibili's own status."""
+    try:
+        snap = BrowserProtocol(page).snapshot()
+    except Exception:
+        return False
+    return needs_rotation(snap.get("status")) is not None and bool(snap.get("jar"))
+
+
+def _login_headless_qr(pw, base, vault, engine, config, *, relogin, no_sync):
+    ctx = context(pw, base, False)
+    try:
+        page = ctx.pages[0]
+        page.goto(HOME, wait_until="domcontentloaded", timeout=45000)
+        if quick_login_ready(ctx, page) and existing_session_valid(page):
+            return _finish_login(base, vault, engine, config, page, relogin=relogin, no_sync=no_sync)
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+        probe = HeadlessQrLogin(ctx, page)
+        initial_png = probe.wait_for_qr(timeout=15.0)
+        if initial_png is None:
+            if sys.stdout is not None:
+                print("后台登录页未显示二维码，改用专用 Chrome 窗口。", flush=True)
+            return LOGIN_FALLBACK
+        try:
+            window = QrLoginWindow(initial_png=initial_png)
+        except QrUiUnavailable:
+            if sys.stdout is not None:
+                print("无法创建二维码小窗口，改用专用 Chrome 窗口。", flush=True)
+            return LOGIN_FALLBACK
+        action = window.run(poll=probe.poll, refresh=probe.refresh_qr)
+        if action == "browser":
+            return LOGIN_FALLBACK
+        if action != "success":
+            return 3, {"state": "login-cancelled"}
+        return _finish_login(base, vault, engine, config, page, relogin=relogin, no_sync=no_sync)
+    finally:
+        _close_context(ctx)
+
+
+def login_session(pw, base, vault, engine, config, *, relogin, no_sync, browser_window=False):
+    if browser_window:
+        return _login_visible(pw, base, vault, engine, config, relogin=relogin, no_sync=no_sync)
+    result = _login_headless_qr(pw, base, vault, engine, config, relogin=relogin, no_sync=no_sync)
+    if result is LOGIN_FALLBACK:
+        return _login_visible(pw, base, vault, engine, config, relogin=relogin, no_sync=no_sync)
+    return result
 
 
 def status_mode(pw, base):
@@ -472,7 +559,11 @@ def _regular_locked(args, base, config):
     try:
         with sync_playwright() as pw:
             if args.mode == "login":
-                return login_session(pw, base, vault, engine, config, relogin=args.relogin, no_sync=args.no_sync)
+                return login_session(
+                    pw, base, vault, engine, config,
+                    relogin=args.relogin, no_sync=args.no_sync,
+                    browser_window=args.browser_window,
+                )
             if args.mode == "status":
                 return status_mode(pw, base)
             return maintain(pw, base, engine, config, args.no_sync)
@@ -569,6 +660,7 @@ def build_parser():
     parser.add_argument("--config", type=Path, default=None, help="PotPlayer Bilibili_Config.json (auto-detected if omitted)")
     parser.add_argument("--no-sync", action="store_true")
     parser.add_argument("--relogin", action="store_true")
+    parser.add_argument("--browser-window", action="store_true", help="login: use a visible dedicated Chrome window instead of the small QR panel")
     parser.add_argument("--notify", action="store_true", help="show native dialogs for protocol failures/login")
     parser.add_argument("--lock-timeout", type=float, default=45.0)
     parser.add_argument("--port", type=int, default=DANMAKU_DEFAULT_PORT, help="loopback port for the local danmaku service")

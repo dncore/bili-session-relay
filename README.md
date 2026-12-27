@@ -58,7 +58,7 @@ relay open-url
 
 ### 3. 按需浏览器和续期状态机
 
-专用 Chrome 用户目录是 `%LOCALAPPDATA%\BiliSessionRelay\chromium`，与日常 Chrome 完全分开。正常点击时用无头模式临时启动，操作结束后关闭；需要扫码时才打开可见窗口。
+专用 Chrome 用户目录是 `%LOCALAPPDATA%\BiliSessionRelay\chromium`，与日常 Chrome 完全分开。正常点击时用无头模式临时启动，操作结束后关闭；需要登录时默认后台无头加载官方登录页，只弹一个小型二维码窗口；无法使用小窗或需要可见浏览器时回退到可见的专用窗口。
 
 续期逻辑在 `relay/state.py` 和 `relay/browser_api.py`：
 
@@ -66,7 +66,7 @@ relay open-url
 - `refresh=false`：核对当前浏览器账号和已保存记录一致后，读取最新 Cookie 快照和过期时间，更新本地记录并同步配置。如果专用浏览器里的 token 和核心 Cookie 已由 B 站官方页面自动换过一对，核对同账号且 `refresh=false` 后采纳新的一对并递增 `generation`；只换 token、Cookie 没跟着换则拒绝采纳。
 - `refresh=true`：用 RSA-OAEP(SHA-256) 对 `refresh_<服务端 timestamp>` 生成官方路径 → **先把 in-flight intent 持久化为 pending** → 在专用浏览器打开官方 `/correspond/1/<path>`。当前官方页面是一个自刷新的 token-iframe 应用：它会自行请求 `/cookie/refresh`、把新 token 写入 `localStorage.ac_time_value`，随后请求 `/confirm/refresh`。本项目等待新 token 出现后重新读取 `cookie/info` 和 Cookie；只有账号匹配、token 与核心 Cookie 成对变化、且状态明确为 `refresh=false`，才提交新记录并递增 `generation`。
 - 如果官方页面换票中途中断，pending 保留；下一次点击只核对专用浏览器实际状态和本地记录，不盲目重发。若确认浏览器状态完全未改变，则清除 pending 以便重试。失败或状态不明时不会把半套 Cookie 交给 PotPlayer。
-- 登录记录不存在、已失效或被撤销时：命令入口会弹窗询问，选择“是”后打开专用 Chrome 窗口扫码，成功后自动继续同步和播放；选择“否”则不启动播放器。终端里可用 `login --relogin` 明确重登。
+- 登录记录不存在、已失效或被撤销时：命令入口会弹窗询问，选择“是”后默认弹出小型二维码窗口（后台专用无头 Chrome 加载官方登录页）；如果小窗不可用则回退到可见专用 Chrome 窗口。扫码并确认成功后自动继续同步和播放；选择“否”则不启动播放器。终端里可用 `login --relogin` 明确重登，或用 `login --browser-window` 直接走可见窗口。
 - 快速连点由跨进程互斥量串行化，防止两个进程同时写 Chrome 配置或同时换票。
 
 ### 4. Cookie 如何进入 PotPlayer
@@ -111,7 +111,7 @@ relay open-url
 ### 前置条件
 
 - Windows 10/11，已安装 Google Chrome；默认在 `C:\Program Files\Google\Chrome\Application\chrome.exe`，其它位置可用环境变量 `BILI_BROWSER_PATH` 指定。
-- Python 3.9 或更高版本，终端可用 `python --version` 检查。
+- Python 3.9 或更高版本（建议使用自带 Tkinter 的官方发行版）；终端可用 `python --version` 检查。缺少 Tk 时，扫码小窗会自动回退为可见的专用 Chrome 窗口。
 - 已安装 PotPlayer 和上游 [chen310/BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer) 插件。把上游 `Media/PlayParse` 下的 `MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico`、`Bilibili_Config.json` 放到 `%ProgramFiles%\DAUM\PotPlayer\Extension\Media\PlayParse\`，然后在 PotPlayer 的 `F5 → 扩展功能 → 媒体播放列表/项目 → Bilibili → 账户设置` 中填写该 `Bilibili_Config.json` 的完整路径。若安装或修改配置后不生效，先重启 PotPlayer。
 - 已在 Chrome 安装 Tampermonkey 和原版 [Greasy Fork 脚本](https://greasyfork.org/zh-CN/scripts/461800-bilibilipotplayer)，并确认 B 站页面能显示 PotPlayer 悬浮按钮。本项目的安装不需要修改它。
 
@@ -141,11 +141,27 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m relay.cli login
 ```
 
-会打开一个使用专用 Chrome 用户目录的窗口。请在**这个窗口**里扫码登录 B 站，不要在日常 Chrome 窗口操作。登录成功后窗口自动关闭，会话写入 DPAPI 存档，并把 Cookie 同步到 PotPlayer 的 `Bilibili_Config.json`。成功输出应类似：
+默认会打开一个约 380×570 的**小型扫码窗口**，后台由专用无头 Chrome 加载 B 站官方登录页。窗口只显示官方页面生成的二维码，不会打开完整 Chrome 或浏览器标签页。请用手机哔哩哔哩 App 扫描这个小窗里的二维码，并在手机上确认登录；成功后小窗自动关闭，会话写入 DPAPI 存档，并把 Cookie 同步到 PotPlayer 的 `Bilibili_Config.json`。
+
+小窗按钮说明：
+
+- **刷新二维码**：重新加载官方登录页并获取新的二维码；二维码过期时也会自动尝试刷新。
+- **打开浏览器窗口**：放弃小窗，改用旧的可见专用 Chrome 窗口完成登录（适合官方登录页风控要求可见浏览器时）。
+- **取消 / 关闭小窗**：取消本次登录，不修改已有会话。
+
+如果专用配置里已经有有效登录态，`login` 会核验后直接复用，不显示二维码小窗。成功输出应类似：
 
 ```json
 {"exit": 0, "state": "ready", "generation": 0, "sync": "updated"}
 ```
+
+如果希望直接使用可见的专用 Chrome 窗口（不走无头二维码小窗），可显式运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli login --browser-window
+```
+
+如果无头登录页没有出现可用二维码（例如官方页面改版或风控要求可见窗口），程序会自动关闭无头页面并回退到 `--browser-window` 的可见窗口模式。
 
 `sync` 也可能是 `unchanged`（配置里已经是同一份 Cookie）。如果显示 `sync-failed` 且 `sync` 为 `config-not-found`，检查上游插件和 `Bilibili_Config.json` 是否已按前置条件安装；路径特殊时加 `--config "D:\你的路径\Bilibili_Config.json"`。
 
@@ -206,7 +222,7 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 现象 / 输出 | 处理 |
 | --- | --- |
 | 点击按钮后直接打开 PotPlayer，没有几秒检查延迟 | 检查 `install-handler` 是否成功、上面注册表命令是否指向 `tools\potplayer_handler.py`；完全退出并重开 Chrome。 |
-| 弹窗提示需要重新登录 | 点击“是”，在专用 Chrome 窗口扫码，完成后会自动继续播放；或在终端运行 `login --relogin`。 |
+| 弹窗提示需要重新登录 | 点击“是”，默认弹出小型扫码窗口：用手机哔哩哔哩 App 扫码并在手机上确认，完成后会自动继续播放；也可在终端运行 `login --relogin`。如果小窗没有出现，程序会自动回退到可见专用 Chrome 窗口。 |
 | `login-required` / `expired` / `authorization-revoked` | 专用会话已失效或被撤销，需要重新扫码；`login --relogin` 会先备份旧加密存档。 |
 | `pending` / `unconfirmed` / `verify-confirmed` | 上次续期未完成或确认响应丢失。等待几秒后再次点击，让下一次按需运行核对并继续确认；不要同时打开多个登录窗口。 |
 | `status-unconfirmed` | 网络或 B 站接口暂时不可用，检查网络后重试。 |
@@ -222,6 +238,9 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 弹幕显示不全或高级弹幕不显示 | 默认按轨道避让，轨道满时为保证可读性会跳过部分弹幕；模式 7/8/9 高级/脚本弹幕会被跳过。 |
 | `danmaku: "unavailable"` | 本地 47291 端口可能被占用且没有可用备用端口，或配置启用的是本地服务但启动失败；可运行 `relay.cli danmaku-serve --port 47291` 手动启动排查。视频播放本身不会被弹幕失败阻塞。 |
 | `rotation-refused` | 官方换票页面结构或时间戳不可用，或者专用浏览器当前会话已经变化；等待片刻再点一次。若持续出现，检查是否有其它程序同时操作专用会话，必要时重新扫码。 |
+| 小窗中没有二维码 / 一直是“正在获取二维码…” | 点“打开浏览器窗口”，或关闭后运行 `login --browser-window`。无头模式下官方页面若触发额外风控，可见窗口更稳。 |
+| 手机扫码后长时间没有反应 | 确认是在哔哩哔哩 App 中确认登录，而不是只完成扫描；过期后点“刷新二维码”。若仍无反应，点“打开浏览器窗口”重试。 |
+| 小窗无法显示 / 缺少 Tk | 加 `--browser-window` 使用可见专用 Chrome；Windows 官方 Python 安装包默认包含 Tkinter。 |
 
 ### 手动诊断命令
 
@@ -235,8 +254,11 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 # 已登录但只重新导出已确认的 Cookie 到配置
 .\.venv\Scripts\python.exe -m relay.cli export
 
-# 显式重新扫码，旧加密存档先备份
+# 显式重新扫码，旧加密存档先备份（默认小型二维码窗口）
 .\.venv\Scripts\python.exe -m relay.cli login --relogin
+
+# 强制使用可见的专用 Chrome 窗口扫码（不使用无头二维码小窗）
+.\.venv\Scripts\python.exe -m relay.cli login --browser-window
 
 # 手动启动本地弹幕字幕服务（直接按 Ctrl+U 播放时使用；空闲后自动退出）
 .\.venv\Scripts\python.exe -m relay.cli danmaku-serve
@@ -265,6 +287,7 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 - **按需续期的边界**：只有点击播放时才检查续期。长期完全没有播放请求时，服务端可能让刷新令牌本身失效，此时只能重新扫码；本工具不宣称永不失效，也没有后台保活。
 - **PotPlayer 正在运行时的配置加载**：上游插件把配置读入 PotPlayer 进程，上游 README 也提示修改配置文件后可能需要重启 PotPlayer 才生效。本项目在启动 PotPlayer 前已写好配置；如果 PotPlayer 当时已经打开且仍提示未登录，请完全退出 PotPlayer 后再点一次。
 - **官网页面的变化**：B 站现在把 `/correspond/1/<path>` 做成会自行换票和确认的 token-iframe 页面。本项目先记录 pending，再让官方页面完成操作，最后只核对并提交匹配的新 token/Cookie。如果官方页面行为再次改变，可能返回 `rotation-refused` 或 `unconfirmed`，需要更新项目；不会伪造成功状态。
+- **无头扫码窗口的边界**：默认登录由后台无头专用 Chrome 打开 B 站官方登录页，再由本机 Tk 小窗显示官方二维码。二维码内容、扫码状态和手机确认全部由官方页面处理，本项目不读取或转交账号密码，也不模拟手机确认。若官方登录页改版、登录后出现额外验证或风控不接受无头浏览器，可点小窗“打开浏览器窗口”或使用 `login --browser-window`。
 - **明文配置**：`Bilibili_Config.json` 是上游插件要求的本地敏感明文文件；本项目的加密存档不能替代它。请不要公开真实 Cookie。
 - **弹幕范围和排版**：只支持点播视频的 B 站 XML 弹幕；直播弹幕未实现。高级/脚本模式 7/8/9 跳过；轨道满时部分弹幕会被跳过以避免重叠。弹幕只通过本地回环 HTTP 提供给 PotPlayer，Web 请求不携带账号 Cookie；官方 CC 字幕只代理白名单内 B 站 HTTPS 域名。
 - **弹幕需要按需服务**：只有经过浏览器 PotPlayer 按钮触发 `open-url` 时才会自动拉起本地弹幕助手；直接 `Ctrl+U` 播放需要先手动运行 `relay.cli danmaku-serve`。弹幕助手空闲自动退出，不常驻。
@@ -272,10 +295,11 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 
 ## 验证记录与测试
 
-- 离线测试（2026-12-27）：**67 个测试通过**。覆盖续期状态机（含官方页面换票 pending/提交/取消）、待确认与丢响应恢复、配置原子写入/锁文件回退与备份、URL 校验与域名防伪、启动顺序、弹幕 XML→ASS、官方字幕 JSON→SRT、本地 HTTP 接口、空闲退出、跨线程互斥及 HKCU 备份/恢复。
-- 本机实测（2026-12-27）：用 Python 3.11 重建 `.venv` 后 67 项测试通过；`status` 返回 `authenticated`。B 站服务端此时返回 `refresh=true`，专用浏览器打开官方 `/correspond/1/<path>` 后，观察到官方页面自行完成 `/cookie/refresh` 与 `/confirm/refresh` 并更新 token/Cookie；随后 `maintain` 按新规则核对并采纳，返回 `ready`、`generation=1`、`sync=updated`。
+- 离线测试（2026-12-27）：**80 个测试通过**。覆盖续期状态机（含官方页面换票 pending/提交/取消）、待确认与丢响应恢复、配置原子写入/锁文件回退与备份、URL 校验与域名防伪、启动顺序、弹幕 XML→ASS、官方字幕 JSON→SRT、本地 HTTP 接口、空闲退出、无头扫码状态分类/二维码 PNG 校验/防过期 Cookie 误判/Tk 小窗渲染（2 倍二维码 280×280）、跨线程互斥及 HKCU 备份/恢复。
+- 本机实测（2026-12-27）：用 Python 3.11 重建 `.venv` 后全部测试通过；`status` 返回 `authenticated`。B 站服务端返回 `refresh=true` 时，专用浏览器打开官方 `/correspond/1/<path>` 后，观察到官方页面自行完成 `/cookie/refresh` 与 `/confirm/refresh` 并更新 token/Cookie；随后 `maintain` 按规则核对并采纳，返回 `ready`、`generation=1`、`sync=updated`。
 - 本机弹幕实测：使用真实视频 `cid=137649199` 抓取公开 XML，得到 1190 条记录并转换为 854 条 ASS `Dialogue`；本地 `/subtitle` 返回 200、约 92 KB valid ASS。`pythonw` 协议入口用真实会话 + 无害替身播放器验证 `state=ready`、`launched=true`、`danmaku=started`，随后本地服务在空闲超时后自行退出；`AssocQueryStringW` 确认 `potplayer` 当前指向本项目入口。
-- **验证边界**：新官方页面的自动换票代码分支（`before_official_refresh` / `after_official_refresh`）由离线测试覆盖；本机触发 `refresh=true` 时先通过官方页面实际完成了一次换票并由 `maintain` 采纳，但未在同一个 `open-url` 调用里重复触发第二次 `refresh=true`。本机 PotPlayer 当时正在播放用户自己的视频，因此没有关闭它做弹幕画面目视验证；配置已指向本地服务，重启 PotPlayer 后生效。
+- 本机轻量登录实测：在隔离的临时配置里启动 `relay.cli login --base <临时目录> --no-sync`，后台无头 Chrome 成功打开官方 `passport.bilibili.com/login` 并取得官方二维码 PNG（140×140）；本机 Tk 小窗正常出现（标题“B 站扫码登录 · Bilibili Session Relay”，窗口 381×571，二维码放大为 280×280）。通过窗口关闭事件取消后，进程退出码 3、输出 `login-cancelled`，窗口与无头浏览器均清理完毕。对已有有效会话的专用配置运行 `login`，会跳过二维码小窗，返回 `ready`、`generation=1`、`sync=updated`。另在隔离配置中等待真实二维码自然过期（约 185 秒）：页面文字变为“二维码失效 / 点击刷新”，状态分类为 `expired`；调用 `refresh_qr` 重新加载官方登录页后状态回到 `waiting` 并取得新的二维码 PNG。
+- **验证边界**：默认登录页二维码在无头专用 Chrome 中已实测可见且可刷新；完整“手机扫描 → 手机上确认 → 登录返回”流程未在无头模式中实际用真实手机复测（这会要求再次扫码并替换当前仍有效的会话）。官方页面扫码确认以及旧可见 Chrome 窗口流程仍保留，并可通过“打开浏览器窗口”/`--browser-window` 使用。新官方换票代码分支由离线测试覆盖，且本机实际观察到官方页面完成一次换票并被 `maintain` 采纳。PotPlayer 当时正在播放用户自己的视频，未关闭它做弹幕画面目视验证；重启 PotPlayer 后生效。
 
 ## 感谢原作者
 
