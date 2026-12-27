@@ -1,5 +1,6 @@
 """One-owner finite state machine for a rendered Bilibili web session."""
 from __future__ import annotations
+import re
 from .protocol import AUTH_FAILURE, accepted, core_fingerprint, error_code, needs_rotation, safe_record, uid
 
 class StateError(ValueError):
@@ -50,8 +51,19 @@ class Engine:
             raise StateError('No active session to refresh from the browser')
         if needs_rotation(snap.get('status')) is not False:
             raise StateError('An explicit no-refresh status is required')
-        if snap.get('account') != rec['account'] or snap.get('token') != rec['refresh_token'] or not snap.get('jar'):
+        token = snap.get('token')
+        if snap.get('account') != rec['account'] or not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{4,512}', token) or not snap.get('jar'):
             raise StateError('Current browser identity does not match the confirmed record')
+        new_core = core_fingerprint(snap['jar'])
+        if token != rec['refresh_token']:
+            # Bilibili's official correspond page now refreshes the browser
+            # session itself. When the browser subsequently reports an explicit
+            # no-refresh status for the same account, adopt that confirmed pair
+            # once; a token-only change without matching core cookies is refused.
+            if new_core == core_fingerprint(rec['jar']):
+                raise StateError('Refresh token changed without a matching cookie rotation')
+            rec['refresh_token'] = token
+            rec['generation'] = rec['generation'] + 1
         rec['jar'], rec['expires'] = snap['jar'], float(snap.get('expires', 0))
         self.save(rec)
         return rec
@@ -86,6 +98,71 @@ class Engine:
                         "next_core": core_fingerprint(snap["jar"])})
         self.save(rec)
         return "confirm"
+
+    def before_official_refresh(self, snap):
+        """Persist intent before opening Bilibili's self-refreshing correspond page."""
+        rec = self.read()
+        if rec is None or rec.get("pending") is not None or rec.get("verified") is not True:
+            raise StateError("No clean active session to refresh")
+        if needs_rotation(snap.get("status")) is not True:
+            raise StateError("Bilibili did not request a refresh")
+        if snap.get("account") != rec["account"] or snap.get("token") != rec["refresh_token"]:
+            raise StateError("Browser identity changed since the last confirmed session")
+        if snap.get("jar") is None or not snap["jar"].get("header"):
+            raise StateError("Browser core cookies changed since the last confirmed session")
+        rec["pending"] = {"phase": "official", "old_token": rec["refresh_token"],
+                          "old_core": core_fingerprint(snap["jar"]),
+                          "old_generation": rec["generation"], "started_at": int(self.clock())}
+        self.save(rec)
+        return rec
+
+    def after_official_refresh(self, snap):
+        """Commit only when Bilibili's official page completed a matching refresh."""
+        rec = self.read()
+        if rec is None or rec.get("pending") is None:
+            raise StateError("No durable in-flight intent")
+        pending = rec["pending"]
+        if pending.get("phase") != "official":
+            raise StateError("Unknown pending phase")
+        if error_code(snap.get("status")) in AUTH_FAILURE:
+            rec["verified"] = False
+            self.save(rec)
+            return "authorization-revoked"
+        if not isinstance(snap.get("status"), dict) or snap.get("jar") is None or not snap.get("token"):
+            return "unconfirmed"
+        if snap.get("account") != rec["account"]:
+            raise StateError("Fresh browser identity does not match the owned account")
+        changed = snap.get("token") != pending["old_token"]
+        core_changed = core_fingerprint(snap["jar"]) != pending["old_core"]
+        if not (changed and core_changed):
+            return "unconfirmed"
+        if needs_rotation(snap.get("status")) is not False:
+            return "unconfirmed"
+        completed = {"profile": self.profile, "account": rec["account"], "jar": snap["jar"],
+                     "refresh_token": snap["token"], "expires": float(snap.get("expires", 0)),
+                     "generation": pending["old_generation"] + 1, "pending": None, "verified": True}
+        self.save(completed)
+        return "ready"
+
+    def cancel_unstarted_official(self, snap):
+        """Drop an official-refresh intent only when the browser is provably unchanged."""
+        rec = self.read()
+        if rec is None or rec.get("pending") is None:
+            return False
+        pending = rec["pending"]
+        if pending.get("phase") != "official":
+            return False
+        status = snap.get("status")
+        if not isinstance(status, dict) or status.get("code") != 0:
+            return False
+        if snap.get("token") != pending["old_token"]:
+            return False
+        jar = snap.get("jar")
+        if not isinstance(jar, dict) or core_fingerprint(jar) != pending["old_core"]:
+            return False
+        rec["pending"] = None
+        self.save(rec)
+        return True
 
     def after_exchange(self, snap, reply):
         """Record the browser state; a lost reply is not a lost rotation."""
@@ -141,6 +218,12 @@ class Engine:
         if error_code(snap.get("status")) in AUTH_FAILURE or snap.get("jar") is None:
             return "authorization-revoked"
         if snap.get("account") != rec["account"]: return "unconfirmed"
+        if pending["phase"] == "official":
+            if (snap.get("token") != pending["old_token"]
+                    and core_fingerprint(snap["jar"]) != pending["old_core"]
+                    and needs_rotation(snap.get("status")) is False):
+                return "official-complete"
+            return "unconfirmed"
         if pending["phase"] == "exchange":
             if snap.get("token") != pending["old_token"] and core_fingerprint(snap["jar"]) != pending["old_core"]:
                 self._promote(rec, snap)

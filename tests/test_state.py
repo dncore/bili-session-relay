@@ -85,4 +85,33 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError): Engine(self.vault,"..")
         with self.assertRaises(ValueError): self.engine.start(snap(account="11111111",flag=False))
 
+    def test_official_refresh_commits_only_matching_new_pair(self):
+        self.started()
+        self.engine.before_official_refresh(snap(flag=True))
+        self.assertEqual(self.vault.read("main")["pending"]["phase"], "official")
+        self.assertEqual(self.engine.after_official_refresh(snap("new", "new-token", flag=True)), "unconfirmed")
+        self.assertEqual(self.engine.after_official_refresh(snap("new", "new-token", flag=False)), "ready")
+        rec = self.vault.read("main")
+        self.assertEqual(rec["refresh_token"], "new-token")
+        self.assertEqual(rec["generation"], 1)
+        self.assertIsNone(rec["pending"])
+
+    def test_official_refresh_resume_and_cancel_when_unchanged(self):
+        self.started()
+        self.engine.before_official_refresh(snap(flag=True))
+        self.assertEqual(self.engine.resume(snap(flag=True)), "unconfirmed")
+        self.assertTrue(self.engine.cancel_unstarted_official(snap(flag=True)))
+        self.assertIsNone(self.vault.read("main")["pending"])
+        self.engine.before_official_refresh(snap(flag=True))
+        self.assertEqual(self.engine.resume(snap("new", "new-token", flag=False)), "official-complete")
+        self.assertEqual(self.engine.after_official_refresh(snap("new", "new-token", flag=False)), "ready")
+
+    def test_observe_current_adopts_official_site_refresh_for_same_account(self):
+        self.started()
+        adopted = self.engine.observe_current(snap("new", "new-token", flag=False))
+        self.assertEqual(adopted["refresh_token"], "new-token")
+        self.assertEqual(adopted["generation"], 1)
+        with self.assertRaises(StateError):
+            self.engine.observe_current(snap("new", "another-token", flag=False))
+
 if __name__=="__main__": unittest.main()

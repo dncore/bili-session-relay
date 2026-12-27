@@ -14,6 +14,15 @@ EXCHANGE = "https://passport.bilibili.com/x/passport-login/web/cookie/refresh"
 CONFIRM = "https://passport.bilibili.com/x/passport-login/web/confirm/refresh"
 CHALLENGE = "https://www.bilibili.com/correspond/1/"
 
+# Public key used by Bilibili's current token-iframe correspond page. It is a
+# public encryption key, not an account credential.
+CORRESPOND_PUBLIC_KEY = """-----BEGIN PUBLIC KEY-----
+MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDLgd2OAkcGVtoE3ThUREbio0Eg
+Uc/prcajMKXvkCKFCWhJYJcLkcM2DKKcSeFpD/j6Boy538YXnR6VhcuUJOhH2x71
+nzPjfdTcqMz7djHum0qSZA0AyCBDABUqCrfNgCiJ00Ra7GmRj+YCK1NJEuewlb40
+JNrRuoEUXpabUzGB8QIDAQAB
+-----END PUBLIC KEY-----"""
+
 
 def _json(reply):
     if not isinstance(reply, dict) or reply.get("http") != 200:
@@ -75,44 +84,66 @@ class BrowserProtocol:
         } catch(_) {return {http:0}}}""", [url, body])
         return _json(reply)
 
-    def challenge(self, stamp):
-        """Ask the official browser-side helper for a one-time fresh challenge."""
-        self.go_home()
+    def correspond_path(self, stamp):
+        """Build the RSA-OAEP challenge path for the current official page."""
         if type(stamp) is not int or stamp < 10**12 or stamp > 10**14:
             return ""
-        script = """
-        async (stamp) => {
-          try {
-            const ensure = () => new Promise((ok, no) => {
-              const s = document.createElement('script');
-              s.src = 'https://s1.hdslb.com/bfs/static/jinkela/long/wasm/wasm_ras_umd.js';
-              s.onload = ok; s.onerror = no; document.head.appendChild(s);
-            });
-            if (!window.wasmInit) await ensure();
-            const helper = window.wasmInit;
-            if (!helper || typeof helper.encrypt !== 'function') return '';
-            await helper.default();
-            const text = 'refresh_' + stamp;
-            let hex = '';
-            for (let i = 0; i < text.length; i++) hex += text.charCodeAt(i).toString(16).padStart(2, '0');
-            const value = helper.encrypt({data: hex, digest: 'SHA256'});
-            return typeof value === 'string' ? value : '';
-          } catch (_) { return ''; }
-        }"""
         try:
-            path = self.page.evaluate(script, stamp)
-            if not isinstance(path, str) or len(path) != 256 or any(c not in "0123456789abcdef" for c in path):
-                return ""
-            r = self.page.goto(CHALLENGE + path, wait_until="domcontentloaded", timeout=self.timeout_ms)
-            if r is None or r.status != 200 or self.page.url != CHALLENGE + path:
-                return ""
-            rows = self.page.locator('[id="1-name"]').all_text_contents()
+            self.go_home()
+            value = self.page.evaluate("""async ([pem, stamp]) => {
+              try {
+                const b64 = pem.replace(/-----[^-]+-----/g, '').replace(/\\s/g, '');
+                const der = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                const key = await crypto.subtle.importKey('spki', der, {name: 'RSA-OAEP', hash: 'SHA-256'}, false, ['encrypt']);
+                const data = new TextEncoder().encode('refresh_' + stamp);
+                const encrypted = new Uint8Array(await crypto.subtle.encrypt({name: 'RSA-OAEP'}, key, data));
+                return Array.from(encrypted).map(x => x.toString(16).padStart(2, '0')).join('');
+              } catch (_) { return ''; }
+            }""", [CORRESPOND_PUBLIC_KEY, stamp])
         except Exception:
             return ""
-        if len(rows) != 1:
+        if not isinstance(value, str) or len(value) != 256 or any(ch not in "0123456789abcdef" for ch in value):
             return ""
-        value = rows[0].strip()
-        return value if re.fullmatch(r"[A-Za-z0-9]{32}", value) else ""
+        return value
+
+    def official_refresh(self, path, old_token, timeout=20.0):
+        """Open the official self-refreshing page and wait for its token update.
+
+        The current Bilibili ``correspond`` page performs the exchange and
+        confirmation itself inside the dedicated browser. We only wait until
+        localStorage.ac_time_value changes, then let the page finish its
+        follow-up requests before reading a fresh snapshot.
+        """
+        if not isinstance(path, str) or not re.fullmatch(r"[0-9a-f]{256}", path) or not old_token:
+            return False
+        try:
+            reply = self.page.goto(CHALLENGE + path, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        except Exception:
+            return False
+        if reply is None or reply.status != 200:
+            return False
+        deadline = time.monotonic() + float(timeout)
+        changed = False
+        while time.monotonic() < deadline:
+            try:
+                token = self.refresh_token()
+            except Exception:
+                token = ""
+            if token and token != old_token:
+                changed = True
+                break
+            try:
+                self.page.wait_for_timeout(300)
+            except Exception:
+                time.sleep(0.3)
+        if not changed:
+            return False
+        try:
+            self.page.wait_for_timeout(1500)
+        except Exception:
+            time.sleep(1.5)
+        return True
+
     def exchange(self, old_token, challenge):
         current = self.cookies()
         csrf = _cookie(current, "bili_jct")

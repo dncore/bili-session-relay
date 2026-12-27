@@ -18,11 +18,29 @@ import sys
 import time
 
 from .browser_api import BrowserProtocol, HOME
+from .danmaku_server import (
+    DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_MAX_LIFETIME,
+    DEFAULT_PORT as DANMAKU_DEFAULT_PORT,
+    DanmakuServerError,
+    ensure_server as ensure_danmaku_server,
+    make_server as make_danmaku_server,
+    serve_until_idle as serve_danmaku_until_idle,
+    server_url as danmaku_server_url,
+)
 from .desktop import confirm_login, show_error_for
 from .dpapi import _crypt
 from .locking import LockTimeout, instance_lock
 from .open_flow import perform_open
-from .potplayer import default_config, launch_potplayer, sync_config
+from .potplayer import (
+    default_config,
+    launch_potplayer,
+    local_server_port,
+    read_danmaku_config,
+    restore_danmaku_config,
+    sync_config,
+    sync_danmaku_config,
+)
 from .protocol import cookie_value, needs_rotation, uid
 from .state import Engine, StateError
 from .vault import CorruptStore, Vault
@@ -191,6 +209,14 @@ def maintain_api(api, base, engine, config, no_sync):
             if record is not None:
                 return complete_status(base, record, config, no_sync)
             return 2, {"state": answer}
+        if resumed == "official-complete":
+            try:
+                outcome = engine.after_official_refresh(snap)
+            except StateError:
+                return 2, {"state": "identity-mismatch"}
+            if outcome == "ready":
+                return complete_status(base, engine.read(), config, no_sync)
+            return (3 if outcome == "authorization-revoked" else 2), {"state": outcome}
         return (3 if resumed == "authorization-revoked" else 2), {"state": resumed}
     if decision in {"expired", "login-required"}:
         return 3, {"state": decision}
@@ -203,28 +229,40 @@ def maintain_api(api, base, engine, config, no_sync):
             return 3, {"state": "login-required"}
         return complete_status(base, record, config, no_sync)
 
-    # decision == rotate. The timestamp is from the same status response that
-    # asked for a refresh, saving a redundant browser round-trip on click.
+    # decision == rotate. Bilibili's current correspond page performs the full
+    # official refresh + confirmation in the dedicated browser. Persist an
+    # intent first, let the official page work, then reconcile only a matching
+    # new token/core pair with an explicit no-refresh status.
     before = snap
-    challenge = api.challenge(before.get("timestamp"))
     try:
-        engine.before_exchange(before, challenge)
+        path = api.correspond_path(before.get("timestamp"))
+    except Exception:
+        path = ""
+    if not path:
+        return 2, {"state": "rotation-refused"}
+    try:
+        engine.before_official_refresh(before)
     except StateError:
         return 2, {"state": "rotation-refused"}
-    reply = api.exchange(before["token"], challenge)
+    try:
+        completed = api.official_refresh(path, before["token"])
+    except Exception:
+        completed = False
     try:
         after = api.snapshot()
     except Exception:
         return 4, {"state": "status-unconfirmed"}
     try:
-        outcome = engine.after_exchange(after, reply)
+        outcome = engine.after_official_refresh(after)
     except StateError:
         return 2, {"state": "identity-mismatch"}
-    if outcome == "confirm":
-        answer, record = confirm_now(api, engine)
-        if record is not None:
-            return complete_status(base, record, config, no_sync)
-        return 2, {"state": answer}
+    if outcome == "ready":
+        return complete_status(base, engine.read(), config, no_sync)
+    if not completed:
+        try:
+            engine.cancel_unstarted_official(after)
+        except StateError:
+            pass
     return (3 if outcome == "authorization-revoked" else 2), {"state": outcome}
 
 
@@ -290,6 +328,37 @@ def print_safe(status, code):
         print(line, flush=True)
 
 
+def prepare_danmaku(base, config):
+    """Start the transient loopback subtitle helper only when configured."""
+    if config is None:
+        return {"danmaku": "config-not-found"}
+    settings = read_danmaku_config(config)
+    if settings is None:
+        return {"danmaku": "not-configured"}
+    if not settings["enable"]:
+        return {"danmaku": "disabled"}
+    preferred = local_server_port(settings["server"])
+    if preferred is None:
+        return {"danmaku": "external"}
+    try:
+        idle_timeout = float(os.environ.get("BILI_DANMAKU_IDLE_TIMEOUT", DEFAULT_IDLE_TIMEOUT))
+        max_lifetime = float(os.environ.get("BILI_DANMAKU_MAX_LIFETIME", DEFAULT_MAX_LIFETIME))
+        result = ensure_danmaku_server(
+            base,
+            preferred_port=preferred,
+            idle_timeout=idle_timeout,
+            max_lifetime=max_lifetime,
+        )
+    except (OSError, ValueError, DanmakuServerError):
+        return {"danmaku": "unavailable"}
+    if result["url"] != settings["server"]:
+        try:
+            sync_danmaku_config(config, result["url"], enable=True, backup_dir=Path(base) / "backups")
+        except (OSError, ValueError):
+            return {"danmaku": "unavailable"}
+    return {"danmaku": "started" if result["started"] else "running"}
+
+
 def record_run_log(base, status, code):
     try:
         base = Path(base)
@@ -311,6 +380,7 @@ def record_run_log(base, status, code):
             "sync": status.get("sync"),
             "launched": status.get("launched"),
             "mode": status.get("mode"),
+            "danmaku": status.get("danmaku"),
         }
         with open(path, "a", encoding="utf-8") as out:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -349,6 +419,7 @@ def _open_with_browser(args, base, vault, engine, config):
                 login_once=login_once,
                 launch=launch_potplayer,
                 ask_login=ask,
+                prepare_danmaku=lambda: prepare_danmaku(base, config),
             )
     except (BrowserError, BrowserUnavailable):
         return 4, {"state": "browser-unavailable"}
@@ -421,7 +492,7 @@ def regular_mode(args, base, config):
     return code
 
 
-def handler_mode(args, base):
+def setup_mode(args, base, config):
     try:
         with instance_lock(base, timeout=args.lock_timeout):
             tighten(base)
@@ -434,8 +505,21 @@ def handler_mode(args, base):
                         python_exe = str(candidate)
                 entry = Path(__file__).resolve().parents[1] / "tools" / "potplayer_handler.py"
                 code, status = 0, handler.install_handler(base, python_exe, entry)
-            else:
+            elif args.mode == "uninstall-handler":
                 code, status = 0, handler.uninstall_handler(base)
+            elif args.mode == "install-danmaku":
+                if config is None:
+                    code, status = 5, {"state": "config-not-found"}
+                else:
+                    url = danmaku_server_url(args.port)
+                    sync = sync_danmaku_config(config, url, enable=True, backup_dir=Path(base) / "backups")
+                    code, status = 0, {"state": "danmaku-installed", "server": url, "sync": sync}
+            else:  # uninstall-danmaku
+                if config is None:
+                    code, status = 5, {"state": "config-not-found"}
+                else:
+                    sync = restore_danmaku_config(config, backup_dir=Path(base) / "backups")
+                    code, status = 0, {"state": "danmaku-uninstalled", "sync": sync}
     except LockTimeout:
         code, status = 5, {"state": "busy"}
     except (OSError, ValueError, RuntimeError) as exc:
@@ -444,11 +528,40 @@ def handler_mode(args, base):
     return code
 
 
+def danmaku_serve_mode(args, base):
+    try:
+        tighten(base)
+        server = make_danmaku_server(
+            args.port,
+            base=base,
+            idle_timeout=args.idle_timeout,
+            max_lifetime=args.max_lifetime,
+        )
+    except (OSError, RuntimeError, ValueError):
+        print_safe({"state": "storage-unavailable"}, 5)
+        return 5
+    port = server.server_address[1]
+    print_safe({"state": "danmaku-serving", "url": danmaku_server_url(port)}, 0)
+    serve_danmaku_until_idle(server)
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=["login", "status", "maintain", "export", "open-url", "install-handler", "uninstall-handler"],
+        choices=[
+            "login",
+            "status",
+            "maintain",
+            "export",
+            "open-url",
+            "install-handler",
+            "uninstall-handler",
+            "install-danmaku",
+            "uninstall-danmaku",
+            "danmaku-serve",
+        ],
     )
     parser.add_argument("target", nargs="?", help="potplayer://... or http(s) URL for open-url")
     parser.add_argument("--base", type=Path, default=default_base())
@@ -458,6 +571,9 @@ def build_parser():
     parser.add_argument("--relogin", action="store_true")
     parser.add_argument("--notify", action="store_true", help="show native dialogs for protocol failures/login")
     parser.add_argument("--lock-timeout", type=float, default=45.0)
+    parser.add_argument("--port", type=int, default=DANMAKU_DEFAULT_PORT, help="loopback port for the local danmaku service")
+    parser.add_argument("--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT)
+    parser.add_argument("--max-lifetime", type=float, default=DEFAULT_MAX_LIFETIME)
     return parser
 
 
@@ -476,8 +592,10 @@ def main(argv=None):
     config = args.config.expanduser().resolve() if args.config else default_config()
     if args.mode == "open-url":
         return open_url_mode(args, base, config)
-    if args.mode in {"install-handler", "uninstall-handler"}:
-        return handler_mode(args, base)
+    if args.mode in {"install-handler", "uninstall-handler", "install-danmaku", "uninstall-danmaku"}:
+        return setup_mode(args, base, config)
+    if args.mode == "danmaku-serve":
+        return danmaku_serve_mode(args, base)
     return regular_mode(args, base, config)
 
 

@@ -191,6 +191,71 @@ class OpenFlowTests(unittest.TestCase):
         finally:
             cli.show_error_for = original
 
+    def test_danmaku_preparation_runs_between_sync_and_launch(self):
+        calls = []
+        def maintain():
+            calls.append("maintain")
+            return 0, {"state": "ready", "generation": 1, "sync": "updated"}
+        def prepare():
+            calls.append("prepare")
+            return {"danmaku": "started"}
+        def launch(arg):
+            calls.append(("launch", arg))
+        code, status = perform_open(
+            self.CAMERA,
+            maintain_once=maintain,
+            login_once=None,
+            launch=launch,
+            prepare_danmaku=prepare,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(status["danmaku"], "started")
+        self.assertTrue(status["launched"])
+        self.assertEqual(calls, ["maintain", "prepare", ("launch", self.CAMERA)])
+
+    def test_danmaku_failure_does_not_block_playback(self):
+        launched = []
+        def prepare():
+            raise RuntimeError("local subtitle helper unavailable")
+        code, status = perform_open(
+            self.CAMERA,
+            maintain_once=lambda: (0, {"state": "ready", "sync": "unchanged"}),
+            login_once=None,
+            launch=launched.append,
+            prepare_danmaku=prepare,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(status["danmaku"], "unavailable")
+        self.assertTrue(status["launched"])
+        self.assertEqual(launched, [self.CAMERA])
+
+    def test_danmaku_not_started_when_session_is_not_ready(self):
+        prepared = []
+        code, status = perform_open(
+            self.CAMERA,
+            maintain_once=lambda: (3, {"state": "expired"}),
+            login_once=None,
+            launch=lambda _arg: self.fail("must not launch"),
+            prepare_danmaku=lambda: prepared.append(True) or {"danmaku": "started"},
+        )
+        self.assertEqual(code, 3)
+        self.assertEqual(prepared, [])
+
+    def test_danmaku_not_started_for_non_bilibili_target(self):
+        prepared = []
+        launched = []
+        code, status = perform_open(
+            "potplayer://https://example.com/watch?v=1",
+            maintain_once=lambda: self.fail("must not maintain"),
+            login_once=None,
+            launch=launched.append,
+            prepare_danmaku=lambda: prepared.append(True) or {"danmaku": "started"},
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(status["state"], "forwarded")
+        self.assertEqual(prepared, [])
+        self.assertEqual(len(launched), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
