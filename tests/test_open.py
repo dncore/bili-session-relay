@@ -9,6 +9,7 @@ from relay.open_flow import perform_open
 
 class OpenFlowTests(unittest.TestCase):
     CAMERA = "potplayer://https://www.bilibili.com/video/BV1GJ411x7h7?p=1&t=3"
+    CAMERA_TARGET = "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&t=3"
 
     def test_bilibili_syncs_before_launch_and_preserves_argument(self):
         calls = []
@@ -26,7 +27,7 @@ class OpenFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(status["launched"])
         self.assertEqual(status["sync"], "updated")
-        self.assertEqual(calls, ["maintain", ("launch", self.CAMERA)])
+        self.assertEqual(calls, ["maintain", ("launch", self.CAMERA_TARGET)])
 
     def test_requires_confirmed_config_sync(self):
         for sync in ("config-not-found", "failed", "disabled", "not-confirmed"):
@@ -92,7 +93,7 @@ class OpenFlowTests(unittest.TestCase):
         self.assertTrue(status["launched"])
         self.assertEqual(
             calls,
-            ["maintain", ("ask", "login-required"), "login", ("launch", self.CAMERA)],
+            ["maintain", ("ask", "login-required"), "login", ("launch", self.CAMERA_TARGET)],
         )
 
     def test_login_cancelled_stays_silent_and_does_not_launch(self):
@@ -123,7 +124,7 @@ class OpenFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(status["state"], "forwarded")
         self.assertTrue(status["launched"])
-        self.assertEqual(launched, [raw])
+        self.assertEqual(launched, ["https://example.com/watch?v=1&x=a%26b"])
 
     def test_invalid_target_does_not_launch(self):
         launched = []
@@ -162,7 +163,7 @@ class OpenFlowTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(status["state"], "forwarded")
-        self.assertEqual(launched, [raw])
+        self.assertEqual(launched, ["https://www.bilibili.com.evil.example/video/BV1"])
 
     def test_cli_accepts_notify_before_or_after_target(self):
         from relay.cli import build_parser
@@ -211,7 +212,7 @@ class OpenFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(status["danmaku"], "started")
         self.assertTrue(status["launched"])
-        self.assertEqual(calls, ["maintain", "prepare", ("launch", self.CAMERA)])
+        self.assertEqual(calls, ["maintain", "prepare", ("launch", self.CAMERA_TARGET)])
 
     def test_danmaku_failure_does_not_block_playback(self):
         launched = []
@@ -227,7 +228,7 @@ class OpenFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(status["danmaku"], "unavailable")
         self.assertTrue(status["launched"])
-        self.assertEqual(launched, [self.CAMERA])
+        self.assertEqual(launched, [self.CAMERA_TARGET])
 
     def test_danmaku_not_started_when_session_is_not_ready(self):
         prepared = []

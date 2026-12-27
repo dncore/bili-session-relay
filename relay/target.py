@@ -74,9 +74,15 @@ def unwrap_target(raw):
 
 
 def playback_argument(raw):
-    """Recreate the argument PotPlayer expects without changing the inner URL."""
-    target, wrapped = unwrap_target(raw)
-    return ("potplayer://" + target) if wrapped else target
+    """Return the validated inner http(s) URL for direct PotPlayer launch.
+
+    PotPlayerMini64.exe accepts a normal http(s) URL directly. Passing the
+    ``potplayer://`` wrapper through to the executable causes PotPlayer's
+    single-instance handoff to fail when another PotPlayer is already open,
+    so the wrapper is removed before process launch.
+    """
+    target, _wrapped = unwrap_target(raw)
+    return target
 
 
 def bilibili_target(raw):

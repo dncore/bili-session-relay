@@ -504,7 +504,7 @@ def _open_with_browser(args, base, vault, engine, config):
                 args.target,
                 maintain_once=maintain_once,
                 login_once=login_once,
-                launch=launch_potplayer,
+                launch=lambda argument: launch_potplayer(argument, replace_existing=True),
                 ask_login=ask,
                 prepare_danmaku=lambda: prepare_danmaku(base, config),
             )

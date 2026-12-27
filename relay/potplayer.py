@@ -40,15 +40,28 @@ def default_executable():
     return None
 
 
-def launch_potplayer(argument, *, executable=None, spawn=None):
-    """Launch PotPlayer directly with one pre-built argument (no shell)."""
+def launch_potplayer(argument, *, executable=None, spawn=None, replace_existing=False):
+    """Launch PotPlayer directly with one pre-built http(s) URL (no shell).
+
+    With replace_existing, existing instances of the exact configured player
+    executable are asked to close first (after a timeout they are terminated),
+    then a fresh instance is opened with ``/new``. This avoids PotPlayer's
+    single-instance Bilibili parser getting stuck on a second video URL.
+    """
     if not isinstance(argument, str) or not argument or "\x00" in argument:
         raise ValueError("Invalid playback argument")
     exe = Path(executable) if executable is not None else default_executable()
     if exe is None or not exe.is_file():
         raise FileNotFoundError("PotPlayerMini64.exe not found")
+    if replace_existing and os.name == "nt":
+        from .winplayer import close_running_processes
+        try:
+            close_running_processes(exe, timeout=3.0)
+        except OSError:
+            pass
     runner = spawn or subprocess.Popen
-    return runner([str(exe), argument], shell=False, close_fds=True)
+    command = [str(exe), "/new", argument] if replace_existing else [str(exe), argument]
+    return runner(command, shell=False, close_fds=True)
 
 
 def _parse_allow_comments(text):

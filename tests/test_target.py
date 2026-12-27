@@ -14,17 +14,17 @@ class TargetTests(unittest.TestCase):
             bilibili_target(raw),
             "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&t=3",
         )
-        self.assertEqual(playback_argument(raw), raw)
+        self.assertEqual(playback_argument(raw), "https://www.bilibili.com/video/BV1GJ411x7h7?p=1&t=3")
 
     def test_browser_canonicalized_wrapper_is_repaired(self):
         raw = "potplayer://https//www.bilibili.com/video/BV1GJ411x7h7?p=1"
         self.assertEqual(bilibili_target(raw), "https://www.bilibili.com/video/BV1GJ411x7h7?p=1")
-        self.assertEqual(playback_argument(raw), "potplayer://https://www.bilibili.com/video/BV1GJ411x7h7?p=1")
+        self.assertEqual(playback_argument(raw), "https://www.bilibili.com/video/BV1GJ411x7h7?p=1")
 
     def test_percent_encoded_wrapper_is_decoded_once(self):
         raw = "potplayer://https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1%3Fp%3D1%26x%3Da%2526b"
         self.assertEqual(bilibili_target(raw), "https://www.bilibili.com/video/BV1?p=1&x=a%26b")
-        self.assertEqual(playback_argument(raw), "potplayer://https://www.bilibili.com/video/BV1?p=1&x=a%26b")
+        self.assertEqual(playback_argument(raw), "https://www.bilibili.com/video/BV1?p=1&x=a%26b")
 
     def test_plain_query_escaping_is_not_decoded(self):
         raw = "potplayer://https://www.bilibili.com/video/BV1?p=1&next=https%3A%2F%2Fexample.com%2Fa%26b"
@@ -50,12 +50,12 @@ class TargetTests(unittest.TestCase):
             "https://evilbilibili.com/video/BV1",
         ):
             self.assertIsNone(bilibili_target(raw), raw)
-            self.assertEqual(playback_argument(raw), raw)
+            self.assertEqual(playback_argument(raw), raw.split("potplayer://", 1)[-1])
 
-    def test_non_bilibili_url_falls_back_unchanged(self):
+    def test_non_bilibili_url_is_unwrapped_for_direct_launch(self):
         raw = "potplayer://https://example.com/watch?v=1&x=a%26b"
         self.assertIsNone(bilibili_target(raw))
-        self.assertEqual(playback_argument(raw), raw)
+        self.assertEqual(playback_argument(raw), "https://example.com/watch?v=1&x=a%26b")
 
     def test_unsupported_or_unsafe_values_are_rejected(self):
         for raw in (
