@@ -40,6 +40,9 @@ GLYPHS = {
     "settings": _SVG_HEAD + '<rect x="3" y="5" width="18" height="2" rx="1"/><rect x="3" y="11" width="18" height="2" rx="1"/><rect x="3" y="17" width="18" height="2" rx="1"/><circle cx="15" cy="6" r="2.6"/><circle cx="9" cy="12" r="2.6"/><circle cx="16" cy="18" r="2.6"/></svg>',
     "play": _SVG_HEAD + '<path d="M8 5v14l11-7z"/></svg>',
     "pause": _SVG_HEAD + '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
+    "danmaku": _SVG_HEAD + '<path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.6L6 21v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2a.5.5 0 0 0-.5.5v9a.5.5 0 0 0 .5.5h3.3l2.2 1.7V16h10.5a.5.5 0 0 0 .5-.5v-9a.5.5 0 0 0-.5-.5z"/><path d="M7 8h10v2H7zM7 11.4h6v2H7z"/></svg>',
+    "user": _SVG_HEAD + '<circle cx="12" cy="8" r="4"/><path d="M12 13.2c-4.4 0-8 2.5-8 6.3V21h16v-1.5c0-3.8-3.6-6.3-8-6.3z"/></svg>',
+    "back": _SVG_HEAD + '<path d="M11.3 5.3 4.6 12l6.7 6.7 1.4-1.4L8.4 13H20v-2H8.4l4.3-4.3z"/></svg>',
 }
 # Fallback brand mark (a tiny TV) used until the Bilibili favicon is cached.
 BRAND_FALLBACK = _SVG_HEAD + '<path d="M4 7h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm0 2v8h16V9zM7 4l3 3h1L8.5 4zM17 4l-2.5 3h-1L16 4zM9 12.5v3l4-1.5z"/></svg>'

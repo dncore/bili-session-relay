@@ -69,8 +69,8 @@ def _parse_allow_comments(text):
     return json.loads("\n".join(line for line in text.splitlines() if not re.match(r"^\s*//", line)))
 
 
-def rendered_cookie(text, cookie):
-    if not isinstance(cookie, str) or not cookie or any(ch in cookie for ch in "\r\n\x00"):
+def rendered_cookie(text, cookie, *, allow_empty=False):
+    if not isinstance(cookie, str) or (not cookie and not allow_empty) or any(ch in cookie for ch in "\r\n\x00"):
         raise ValueError("Invalid cookie header for configuration")
     matches = list(COOKIE_PATTERN.finditer(text))
     if len(matches) != 1:
@@ -148,6 +148,19 @@ def sync_config(path, cookie, *, backup_dir):
     _backup(path, backup_dir, "Bilibili_Config.initial.json")
     _atomic_write(path, updated)
     return "updated"
+
+
+def clear_cookie(path, *, backup_dir):
+    """Empty the cookie field so PotPlayer stops using the old session."""
+    path = Path(path)
+    original = path.read_text(encoding="utf-8-sig")
+    old = _parse_allow_comments(original)
+    if old.get("cookie") == "":
+        return "unchanged"
+    updated = rendered_cookie(original, "", allow_empty=True)
+    _backup(path, backup_dir, "Bilibili_Config.before-logout.json")
+    _atomic_write(path, updated)
+    return "cleared"
 
 
 def _validate_server(server):

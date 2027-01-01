@@ -31,7 +31,12 @@
 | Cookie 同步 | 播放时自动 / `export` | 只改 `Bilibili_Config.json` 的 `cookie` 字段，改前自动备份 |
 | 协议入口 | `install-handler` | 用户级 `HKCU\Software\Classes\potplayer`，备份 / 可还原，不需要管理员 |
 | 本地弹幕 / 字幕 | `install-danmaku` | `127.0.0.1:47291` 临时服务：B 站 XML 弹幕 → ASS、官方 CC 字幕 JSON → SRT |
-| 内置 B 站列表页 | `install-browser` + F8 | `127.0.0.1:47292` 本地页：首页 / 动态 / 收藏 / 历史 / 相关 / 搜索，见下文 |
+| 内置 B 站列表页 | `install-browser` + F8 | `127.0.0.1:47292` 本地页：首页 / 动态 / 收藏 / 历史 / 相关 / 搜索 + UP 主主页，见下文 |
+| 列表页账号 | 右上角头像 | 头像与页签按钮同尺寸；点击弹出账号卡片（昵称 / UID / 等级 / 会员 / 硬币）；「退出登录」需二次确认：先备份存档，再清除本机会话记录、PotPlayer 的 cookie 字段和专用 Chrome 配置 |
+| 列表页扫码 | 未登录时自动 | 会话失效或退出登录后打开面板，直接显示 B 站官方登录二维码；手机确认后自动刷新进入登录态 |
+| 列表页卡片 | 自动 | 作者名前的「已关注 / x万点赞」标签；封面左下角播放量、弹幕数（≥1 万显示 `x.x万`，与时长同样式）；作者名后显示发布时间（24 小时内显示「x小时前」这类相对时间） |
+| UP 主主页 | 点卡片作者名 | 作者投稿列表（可搜索该 UP 主的投稿）+「合集与系列」切换（合集 / 系列归档） |
+| 浏览体验 | 自动 | 切 tab 走缓存不重复请求、保留滚动位置；滚轮平滑滚动；字号随窗口宽度缩放；滚动条预留槽位不抖动 |
 | 旧实例回收 | 通过中继播放时自动 | 先请求旧 PotPlayer 正常关闭（超时才强杀），再 `/new` 启动全新实例，避免第二个视频打不开 |
 | 播放确认 | 列表页 pending 反馈 | 页面轮询 `/api/play-status`，等到 PotPlayer 真的开始播放才显示「PotPlayer 已开始播放」 |
 | 诊断 | `tools/potplayer_probe.ps1` | 在独立不可见桌面起临时实例，按秒记录音频会话 / IO / 连接（不碰正在用的窗口） |
@@ -53,8 +58,8 @@ relay/                 中继核心（Python 3.9+）
   winplayer.py         精确关闭旧 PotPlayer 实例
   danmaku.py           弹幕 XML → ASS、字幕 JSON → SRT 的转换与排版
   danmaku_server.py    47291 临时弹幕 / 字幕服务
-  browse_server.py     47292 本地列表页服务（/api/feed、/api/play、/api/play-status、/api/login、/icons/*）
-  browse_page.html     列表页本体（单文件，无外部依赖）
+  browse_server.py     47292 本地列表页服务（/api/feed、/api/session、/api/play、/api/play-status、/api/login、/api/login/qr、/api/logout、/icons/*）
+  browse_page.html     列表页本体（单文件，无外部依赖：图标工具栏、账号卡片、页内扫码、作者主页、筛选面板）
   browse_icons.py      内置单色 SVG 图标 + B 站 favicon 缓存
   browse_window.py     列表窗口几何记忆（非正常退出兜底）
   potplayer_browser.py install-browser / uninstall-browser
@@ -89,8 +94,21 @@ docs/CLEAN-ROOM.md     净室说明
 - `install-browser` 把 `potplayer/` 下的扩展复制到 PotPlayer 的 `Extension\Media\PlayParse`，写一份本机专用的 `Bilibili Browser.json`（本地页地址 + 启动命令），在 HKCU 启用扩展，并把 `Positions\CastListNavUrl` 指向本地页。
 - PotPlayer 启动时扩展在后台预热 47292 服务（`--watch-process PotPlayerMini64.exe`：PotPlayer 在就存活，退出约 5 秒后自动退出）；按 F8 打开的「直播/VOD 列表」窗口加载本地页。
 - 在页面上点卡片 → `POST /api/play` → 与路径 A 相同的续期 + 写配置 + 启动弹幕 → 成功后才让 PotPlayer 播放 → 页面轮询 `/api/play-status`，等到 PotPlayer 真的开始播放（解析插件向本地弹幕服务请求字幕的那一刻）才显示「PotPlayer 已开始播放」。
-- 页面能力：纯图标工具栏（首页 / 动态 / 收藏 / 历史 / 相关 + 设置 + 刷新）、搜索、设置面板（**单列 / 双列**、**时长范围过滤**、**隐藏竖屏**）、内容不足一屏时自动补页、按 BV 号去重、Home 键（回顶部；已在顶部时再按刷新）、pending 反馈与防抖、窗口位置 / 大小记忆。
-- 会话失效时页面提示「扫码登录」，走与路径 A 相同的二维码小窗，登录成功后自动继续播放。
+- **页头**：纯图标页签（首页 / 动态 / 收藏 / 历史 / 相关）+ 右侧的刷新、设置（齿轮）、账号头像。头像与页签按钮同尺寸（登录后显示 B 站头像，未登录时是占位人像图标）。
+- **账号卡片与退出登录**：点头像弹出卡片，显示昵称、UID、等级、会员标签（如「年度大会员」）和硬币数，以及「退出登录」按钮。点「退出登录」后按钮变成确认文案 +「取消 / 确定退出」两步；确认后调用 `POST /api/logout`：备份加密存档 → 删除本机会话记录 → 清空 `Bilibili_Config.json` 的 `cookie` 字段 → 删除专用 Chrome 配置目录，然后页面刷新回到未登录状态。
+- **未登录直接显示二维码**：打开列表页时若 `/api/session` 为 `login-required`（会话过期、刚退出登录、或还没登录），整页覆盖显示 B 站官方登录二维码（`POST /api/login/qr` 启动，页面每 0.6 秒 `GET /api/login/qr` 轮询状态：等待扫码 / 已扫码待确认 / 已失效自动换码 / 保存会话中）。扫码确认后服务端在同一线程里完成与 `login` 命令相同的保存与配置同步，页面 `location.reload()` 自动进入登录态。「稍后再说」可暂时收起浮层（头像按钮随时可重新打开）；点视频时若会话失效也会直接弹出该浮层。
+- **卡片的播放元数据**：
+  - 作者名前面的标签：首页推荐里 `is_followed=1` → 「已关注」，否则取 `rcmd_reason.content`（如「4万点赞」）。其它列表没有这类字段时不显示标签。
+  - 封面左下角：播放量与弹幕数（小图标 + 数字），与右下角时长同款半透明底；≥ 1 万显示 `1.2万`，≥ 1 亿显示 `1.2亿`。
+  - 作者名后的时间：发布时间（历史列表显示最近观看时间），24 小时内为「x分钟前 / x小时前 / 昨天」，同年为 `MM-DD`，跨年为 `YYYY-MM-DD`。
+- **UP 主主页**：点卡片里的作者名进入。顶部出现返回按钮 + 作者名 + 「投稿 / 合集与系列」两个子页签；「投稿」列出该 UP 主的投稿（`/x/space/wbi/arc/search`，带 WBI 签名），可在搜索栏搜索该 UP 主的投稿；「合集与系列」列出该 UP 主的合集与系列（`/x/polymer/web-space/seasons_series_list`），点合集 / 系列 chip 切换查看对应归档列表（`seasons_archives_list` / `/x/series/archives`），没有合集与系列时给出提示。点返回回到进入作者页之前的列表。
+- **搜索栏按当前页签决定语义**：首页 / 搜索结果 → 全站视频搜索（`search/type`）；收藏 → 搜索当前收藏夹（`fav/resource/list` 的 `keyword`）；UP 主主页的「投稿」→ 搜索该 UP 主的投稿；动态 / 历史 / 相关 / 合集与系列归档 → 没有对应的站内搜索，搜索栏整行隐藏。
+- **切 tab 不自动刷新**：每个页签（以及每个收藏夹、每次搜索、每个作者页、每个合集）各自缓存已加载的列表和滚动位置。切走再切回来只重绘缓存，不发请求；只有首次进入某个视图才加载。要刷新时点刷新按钮，或滚到顶部再按 Home。列表内容不足一屏时仍会自动补页（与是否切换页签无关）。
+- **收藏夹分类行**：只在该页签显示；切到其它页签（或进入作者页 / 搜索）立即隐藏。
+- **滚轮平滑滚动**：`wheel` 事件由页面接管（约 60 ms 时间常数的指数缓动，与帧率无关）；`Ctrl+滚轮`、滚动条拖动、键盘翻页、设置面板 / 账号卡片 / 登录浮层内的滚动不受影响。Home 键在非顶部时平滑回顶。
+- **字号自适应**：根字号 `clamp(12.5px, 10px + 0.42vw, 18px)`，全部尺寸使用 `rem`；窗口越宽字号越大，同时随 Windows 显示缩放（CSS 像素本身已含系统缩放）变化。
+- **滚动条不挤占宽度**：`scrollbar-gutter: stable` 始终预留滚动条槽位并配深色细滚动条，刷新 / 切页签时页面宽度不再抖动。
+- **其它**：设置面板（**单列 / 双列**、**时长范围过滤**、**隐藏竖屏**）与窗口位置 / 大小记忆保持不变；点卡片播放的 pending 反馈与播放确认流程不变。
 
 ### 会话状态机
 
@@ -204,7 +222,7 @@ Get-ItemProperty 'HKCU:\Software\Classes\potplayer\shell\open\command'
 ## 日常使用
 
 - **正常播放**：B 站页面点 PotPlayer 按钮，或在 F8 列表页点卡片，无需手动运行命令。
-- **会话失效时**：点击会弹出「需要重新登录」→ 选「是」→ 小型二维码窗口 → 手机扫码并确认 → 自动继续播放；列表页则直接提示「扫码登录」按钮。
+- **会话失效时**：浏览器按钮路径会弹出「需要重新登录」→ 选「是」→ 小型二维码窗口 → 手机扫码并确认 → 自动继续播放；**列表页（F8）则直接在页面里显示登录二维码**，手机确认后页面自动刷新进入登录态，再点一次视频即可。已登录时点右上角头像 → 退出登录（二次确认）可主动清掉本机保存的会话。
 - **手动查看状态**：
 
 ```powershell
@@ -247,7 +265,7 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | --- | --- |
 | `credentials.vault` | 当前 Windows 用户 DPAPI 加密的会话存档（Cookie 快照、refresh token、pending 状态等） |
 | `chromium\` | 专用 Chrome 配置（独立 Cookie / localStorage），与日常 Chrome 隔离 |
-| `backups\` | 首次同步前的配置备份、弹幕配置备份、重新登录前的加密存档备份 |
+| `backups\` | 首次同步前的配置备份、弹幕配置备份、重新登录 / 退出登录前的加密存档备份（`credentials.vault.before-logout-*.bin`、`Bilibili_Config.before-logout.json`） |
 | `cache\danmaku\` | 弹幕 XML 缓存（默认 6 小时） |
 | `cache\icons\bili.ico` | B 站 favicon 的本地缓存（列表页页头小图标；离线时回退内置图形） |
 | `state\danmaku-playback.json` | 最近一次弹幕字幕请求的时间戳（列表页据此确认「已开始播放」） |
@@ -277,7 +295,12 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 提示 `pending` / `unconfirmed` | 上次续期未完成或确认响应丢失；等几秒再点一次让下一次核对；不要同时开多个登录窗口。 |
 | 按 F8 出来的是 bilibili.com 网页而不是本地列表页 | 运行过 `install-browser` 后需**重启 PotPlayer**；列表窗口地址存在 `HKCU\...\PotPlayerMini64\Positions\CastListNavUrl`，应为 `http://127.0.0.1:47292/`。 |
 | 列表页空白 / 提示「本地服务无响应」 | 端口 47292 的本地服务没起来或被杀掉了。重启 PotPlayer（会自动预热）；或手动运行 `relay.cli browse-serve` 看报错。 |
-| 列表页页头显示「未登录」 | 专用会话失效了：在列表页点任意视频会提示「扫码登录」，或运行 `relay.cli login --relogin`。 |
+| 列表页一打开就显示登录二维码 | 专用会话失效、已退出登录，或还没登录：用手机哔哩哔哩 App 扫码并确认，页面会自动刷新进入登录态。不想现在登录可点「稍后再说」。 |
+| 二维码一直不出现 / 提示「登录遇到问题」 | 点「刷新二维码」重试；仍不行可关掉面板重按 F8，或运行 `relay.cli login --relogin`。 |
+| 点了「退出登录」想恢复 | 退出后页面会回到登录二维码，重新扫码即可。退出前的加密存档备份在 `%LOCALAPPDATA%\BiliSessionRelay\backups\credentials.vault.before-logout-*.bin`（只作留档，不自动恢复）。 |
+| 切回首页 / 收藏等页签，内容没变 | 设计如此：每个页签各自缓存列表和滚动位置，不会因为切页签而重新请求；点刷新按钮，或在页面顶部再按一次 Home 才会刷新。 |
+| 动态 / 历史 / 相关页看不到搜索栏 | 设计如此：这些页签没有站内分类搜索，搜索栏会隐藏；首页和搜索结果搜视频，收藏搜当前收藏夹，UP 主主页的「投稿」搜该 UP 主的投稿。 |
+| 作者主页的「合集与系列」显示「该作者没有合集或系列」 | 该 UP 主确实没有公开的合集 / 系列，或 B 站接口未返回；「投稿」列表不受影响。 |
 | 列表页点了卡片一直停在「等待开始播放…」，最后「未确认」 | PotPlayer 没有在 12 秒内开始播放（或弹幕没启用，拿不到确认信号）。看 PotPlayer 是否真的在播；弹幕未启用时会直接以「未确认」收尾。 |
 | 列表页底部空白 / 内容很少 | 已修：内容不足一屏会自动补页，直到填满或到底；连续 6 页没有可见内容会停下并提示「当前筛选条件下没有更多内容」。 |
 | 开启「隐藏竖屏」后第一次加载慢 | 需要逐条向 B 站查画幅（6 路并发，首屏约 1 秒），结果会缓存到 `state\vertical-cache.json`，之后走缓存。 |
@@ -300,7 +323,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 - **PotPlayer 实例与配置**：通过浏览器按钮触发时，工具会关闭已有 PotPlayer 实例并用 `/new` 重新启动，确保新的 Cookie、弹幕配置和 URL 都被重新读取。手动打开 PotPlayer 或用 `Ctrl+U` 播放时，修改配置后仍需自行重启（fork 的解析插件会热重载 Cookie 文件，但弹幕等设置仍需重启）。
 - **弹幕范围**：仅支持 B 站点播视频的 XML 弹幕；直播弹幕未实现。模式 7/8/9 的高级 / 脚本弹幕会跳过；轨道满时为避免重叠会跳过部分弹幕。官方 CC 字幕接口仅代理白名单内 B 站 HTTPS 域名。
 - **列表页依赖 PotPlayer 未公开的内部行为**（「直播/VOD 列表」窗口、`CastListNavUrl`、`potPlayer.video-click`、`HostExecuteProgram`），PotPlayer 升级可能失效。列表页服务的生命周期跟随 PotPlayer；若服务在 PotPlayer 运行期间被杀掉，重新按 F8 时页面会连不上，重启 PotPlayer 即可恢复。
-- **列表页的登录态**：完全由 relay 的专用会话提供（页面只调用本地服务的 `/api/*`），不读取 WebView2 里的 B 站 Cookie。
+- **列表页的登录态**：完全由 relay 的专用会话提供（页面只调用本地服务的 `/api/*`，不读取 WebView2 里的 B 站 Cookie）。页内二维码由本地服务的后台线程启动专用无头 Chrome 打开 B 站官方登录页获得（只在登录期间存在）。「退出登录」只清除本机保存的会话（存档、PotPlayer 的 cookie 字段、专用 Chrome 配置），不会去 B 站注销其它设备上的登录。
+- **作者主页与合集系列依赖 B 站网页接口**：投稿列表使用 WBI 签名（`nav` 返回的 `wbi_img` 每日轮换，本地按小时缓存），合集 / 系列使用 `polymer/web-space` 接口；接口改版时这些视图会显示「加载失败」而不是伪造内容。
+- **卡片标签与计数**：首页的「已关注 / x万点赞」直接取自推荐接口的 `is_followed` / `rcmd_reason` 字段，其它列表没有等价字段时不显示；播放量 / 弹幕数 / 发布时间取各自接口字段，缺失时留空。
 - **接口变化**：B 站登录页、换票页、弹幕接口或列表接口改版可能导致功能失效；项目返回明确状态而不会伪造成功。升级代码后若协议入口位置改变，可重新运行 `install-handler`。
 - **责任边界**：上游插件负责 B 站解析、清晰度与播放；SVP4 Pro 负责插帧；本项目负责按需会话维护、协议入口、配置同步、本地弹幕 / 字幕转换和本地列表页。
 
@@ -321,13 +346,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 
 ## 测试与致谢
 
-仓库包含离线测试（123 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
+仓库包含离线测试（137 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -q
 node potplayer\test\bilibili_browser.test.mjs
 ```
 
-覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换、本地 HTTP 服务、本地列表页服务（feed / play / play-status / icons）、列表页扩展安装 / 卸载、窗口几何记忆、竖屏判定、轻量扫码小窗逻辑。
+覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换、本地 HTTP 服务、本地列表页服务（feed / play / play-status / icons / session 元数据 / logout / 页内二维码接口 / 作者主页与合集系列 / WBI 签名）、列表页扩展安装 / 卸载、窗口几何记忆、竖屏判定、轻量扫码小窗逻辑、退出登录（存档、配置 cookie、专用配置目录）与页内二维码登录控制器。
 
 感谢 **chen310** 的 [BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer)，为本项目提供了兼容目标；致谢不表示原作者认可本项目。接口流程参考 [bilibili-API-collect](https://github.com/pskdje/bilibili-API-collect/blob/main/docs/login/cookie_refresh.md) 的公开文档。详见 [净室说明](docs/CLEAN-ROOM.md)。

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import hashlib
 import html
 import json
 import os
@@ -24,7 +26,7 @@ import sys
 import threading
 import time
 from urllib.error import URLError
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import browse_icons
@@ -49,6 +51,13 @@ _TAG = re.compile(r"<[^>]+>")
 _BVID = re.compile(r"^BV[0-9A-Za-z]{10}$")
 _VIDEO_PREFIX = "https://www.bilibili.com/video/"
 _MEDIA_HOSTS = ("hdslb.com", "bilibili.com", "bilivideo.com", "bilivideo.cn", "biliimg.com")
+# Permutation table used to derive the daily WBI signature key from nav's wbi_img.
+_WBI_MIXIN_TAB = (
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+)
 
 
 class BrowseError(ValueError):
@@ -141,17 +150,55 @@ def _digits(value, field):
     return text
 
 
-def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta="", vertical=None):
+def _count(value):
+    """Coerce an API count (int or numeric string) to int, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    if isinstance(value, str):
+        text = value.strip().replace(",", "")
+        if text.isdigit():
+            return int(text)
+    return None
+
+
+def _epoch(value):
+    """Coerce an API timestamp to positive int epoch seconds, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _mid(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    return int(text) if text.isdigit() else None
+
+
+def _item(*, bvid, title, cover, author="", duration=None, mid=None, progress=None,
+          views=None, danmaku=None, likes=None, pubdate=None, viewed_at=None,
+          tag="", vertical=None):
     return {
         "bvid": bvid,
         "url": _VIDEO_PREFIX + bvid,
         "title": _clean(title),
         "cover": _cover(cover),
         "author": _clean(author),
-        "mid": mid,
+        "mid": _mid(mid),
         "duration": _seconds(duration),
         "progress": progress,
-        "meta": meta,
+        "views": _count(views),
+        "danmaku": _count(danmaku),
+        "likes": _count(likes),
+        "pubdate": _epoch(pubdate),
+        "viewed_at": _epoch(viewed_at),
+        "tag": _clean(tag),
         "vertical": vertical,
     }
 
@@ -173,11 +220,13 @@ def _is_vertical(dimension):
 class BrowseService:
     """Normalises Bilibili web APIs for the local page and relays play requests."""
 
-    def __init__(self, *, cookie, play=None, login=None, fetch=None, page_path=None,
-                 icon_dir=None, state_dir=None, clock=time.time):
+    def __init__(self, *, cookie, play=None, login=None, logout=None, login_qr=None, fetch=None,
+                 page_path=None, icon_dir=None, state_dir=None, clock=time.time):
         self.cookie = cookie if callable(cookie) else (lambda: str(cookie or ""))
         self.play = play
         self.login = login
+        self.logout = logout
+        self.login_qr = login_qr
         self.fetch = fetch or _fetch_json
         self.page_path = Path(page_path) if page_path is not None else _PAGE
         self.icon_dir = Path(icon_dir) if icon_dir is not None else None
@@ -187,6 +236,7 @@ class BrowseService:
         self._ready_at = None
         self._ready_url = ""
         self._vcache = None
+        self._wbi = None
 
     # ----- Bilibili reads -------------------------------------------------
     def _call(self, path):
@@ -223,22 +273,66 @@ class BrowseService:
         info = data.get("level_info")
         if isinstance(info, dict):
             level = info.get("current_level")
+        vip = ""
+        label = data.get("vip_label")
+        if data.get("vipStatus") == 1:
+            vip = _clean(label.get("text") or "") if isinstance(label, dict) else ""
+            if not vip:
+                vip = "大会员"
+        coins = data.get("money")
+        if isinstance(coins, bool) or not isinstance(coins, (int, float)):
+            coins = None
         return {
             "state": "ready",
             "uname": data.get("uname") or "",
             "mid": data.get("mid"),
             "face": _cover(data.get("face")),
             "level": level,
+            "vip": vip,
+            "coins": coins,
         }
 
-    def feed(self, kind, *, cursor="", q="", folder="", bvid="", vertical=False):
+    # ----- WBI signing (public web API signature) --------------------------
+    def _wbi_mixin(self):
+        """Return the daily WBI mixin key, fetching it through nav once."""
+        now = self.clock()
+        cached = self._wbi
+        if cached is not None and now < cached[1]:
+            return cached[0]
+        payload = self._call("/x/web-interface/nav")
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        images = data.get("wbi_img") if isinstance(data.get("wbi_img"), dict) else {}
+        img_key = str(images.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        sub_key = str(images.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        raw = img_key + sub_key
+        if len(raw) < 64:
+            return None
+        mixin = "".join(raw[index] for index in _WBI_MIXIN_TAB)[:32]
+        self._wbi = (mixin, now + 3600.0)
+        return mixin
+
+    def _signed_data(self, path, params):
+        """GET a WBI-protected API path with the signed query string."""
+        mixin = self._wbi_mixin()
+        if not mixin:
+            raise BrowseUnavailable("bilibili signature unavailable")
+        cleaned = {}
+        for key, value in params.items():
+            text = str(value)
+            cleaned[key] = "".join(ch for ch in text if ch not in "!'()*")
+        cleaned["wts"] = str(int(self.clock()))
+        query = urlencode(sorted(cleaned.items()))
+        signature = hashlib.md5((query + mixin).encode("utf-8")).hexdigest()
+        return self._data(path + "?" + query + "&w_rid=" + signature)
+
+    def feed(self, kind, *, cursor="", q="", folder="", bvid="", mid="", set_id="", vertical=False):
         cursor = (cursor or "").strip()
         if kind == "home":
             result = self._home(cursor)
         elif kind == "dynamic":
             result = self._dynamic(cursor)
         elif kind == "favorites":
-            result = self._favorites(cursor, folder)
+            result = self._favorites(cursor, folder, q)
         elif kind == "favfolders":
             result = self._favfolders()
         elif kind == "history":
@@ -247,6 +341,12 @@ class BrowseService:
             result = self._related(bvid)
         elif kind == "search":
             result = self._search(cursor, q)
+        elif kind == "author":
+            result = self._author_arcs(_digits(mid, "mid"), cursor, q)
+        elif kind == "author_sets":
+            result = self._author_sets(_digits(mid, "mid"))
+        elif kind == "author_set":
+            result = self._author_set(_digits(mid, "mid"), set_id, cursor)
         else:
             raise BrowseError("Unknown feed kind")
         if vertical and result.get("items"):
@@ -344,11 +444,18 @@ class BrowseService:
                 continue
             stat = row.get("stat") if isinstance(row.get("stat"), dict) else {}
             owner = row.get("owner") if isinstance(row.get("owner"), dict) else {}
+            reason = row.get("rcmd_reason") if isinstance(row.get("rcmd_reason"), dict) else {}
+            tag = ""
+            if row.get("is_followed") in (1, True):
+                tag = "已关注"
+            elif reason.get("content"):
+                tag = reason.get("content")
             items.append(_item(
                 bvid=bvid, title=row.get("title"), cover=row.get("pic"),
                 author=owner.get("name"), mid=owner.get("mid"),
                 duration=row.get("duration"),
-                meta="%s 播放" % stat.get("view") if stat.get("view") is not None else "",
+                views=stat.get("view"), danmaku=stat.get("danmaku"), likes=stat.get("like"),
+                pubdate=row.get("pubdate"), tag=tag,
             ))
         return {"items": items, "next": str(page + 1)}
 
@@ -369,10 +476,13 @@ class BrowseService:
             if not _BVID.match(bvid):
                 continue
             author = modules.get("module_author") if isinstance(modules.get("module_author"), dict) else {}
+            stat = archive.get("stat") if isinstance(archive.get("stat"), dict) else {}
             items.append(_item(
                 bvid=bvid, title=archive.get("title"), cover=archive.get("cover"),
                 author=author.get("name"), mid=author.get("mid"),
                 duration=archive.get("duration_text"),
+                views=stat.get("play"), danmaku=stat.get("danmaku"),
+                pubdate=author.get("pub_ts"),
             ))
         nxt = data.get("offset") if data.get("has_more") else None
         return {"items": items, "next": str(nxt) if nxt else None}
@@ -394,14 +504,16 @@ class BrowseService:
             })
         return {"folders": folders, "items": [], "next": None}
 
-    def _favorites(self, cursor, folder):
+    def _favorites(self, cursor, folder, keyword=""):
         folder = _digits(folder, "folder")
         page = int(_digits(cursor or "1", "cursor"))
         if page < 1:
             page = 1
-        data = self._data(
-            "/x/v3/fav/resource/list?media_id=%s&pn=%d&ps=20&platform=web" % (folder, page)
-        )
+        path = "/x/v3/fav/resource/list?media_id=%s&pn=%d&ps=20&platform=web" % (folder, page)
+        keyword = (keyword or "").strip()
+        if keyword:
+            path += "&keyword=" + quote(keyword)
+        data = self._data(path)
         items = []
         for row in data.get("medias") or []:
             if not isinstance(row, dict):
@@ -410,10 +522,13 @@ class BrowseService:
             if not _BVID.match(bvid):
                 continue
             upper = row.get("upper") if isinstance(row.get("upper"), dict) else {}
+            stats = row.get("cnt_info") if isinstance(row.get("cnt_info"), dict) else {}
             items.append(_item(
                 bvid=bvid, title=row.get("title"), cover=row.get("cover"),
                 author=upper.get("name"), mid=upper.get("mid"),
                 duration=row.get("duration"),
+                views=stats.get("play"), danmaku=stats.get("danmaku"),
+                pubdate=row.get("pubtime") or row.get("ctime"),
             ))
         return {"items": items, "next": str(page + 1) if data.get("has_more") else None}
 
@@ -440,6 +555,7 @@ class BrowseService:
                 bvid=bvid, title=row.get("title"), cover=row.get("cover"),
                 author=row.get("author_name"), mid=row.get("author_mid"),
                 duration=row.get("duration"), progress=row.get("progress"),
+                viewed_at=row.get("view_at"),
             ))
         nxt = None
         point = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
@@ -468,7 +584,8 @@ class BrowseService:
                 bvid=candidate, title=row.get("title"), cover=row.get("pic"),
                 author=owner.get("name"), mid=owner.get("mid"),
                 duration=row.get("duration"),
-                meta="%s 播放" % stat.get("view") if stat.get("view") is not None else "",
+                views=stat.get("view"), danmaku=stat.get("danmaku"), likes=stat.get("like"),
+                pubdate=row.get("pubdate"),
                 vertical=_is_vertical(row.get("dimension")),
             ))
         return {"items": items, "next": None}
@@ -494,11 +611,109 @@ class BrowseService:
                 continue
             items.append(_item(
                 bvid=bvid, title=row.get("title"), cover=row.get("pic"),
-                author=row.get("author"), duration=row.get("duration"),
-                meta="%s 播放" % row.get("play") if row.get("play") is not None else "",
+                author=row.get("author"), mid=row.get("mid"),
+                duration=row.get("duration"),
+                views=row.get("play"), danmaku=row.get("video_review"), likes=row.get("like"),
+                pubdate=row.get("pubdate"),
             ))
         total = data.get("numPages") or 0
         nxt = str(page + 1) if isinstance(total, int) and page < total else None
+        return {"items": items, "next": nxt}
+
+    # ----- author space -----------------------------------------------------
+    def _author_arcs(self, mid, cursor, keyword):
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        params = {"mid": mid, "ps": 30, "pn": page, "order": "pubdate", "platform": "web"}
+        keyword = (keyword or "").strip()
+        if keyword:
+            params["keyword"] = keyword
+        data = self._signed_data("/x/space/wbi/arc/search", params)
+        listing = data.get("list") if isinstance(data.get("list"), dict) else {}
+        rows = listing.get("vlist") if isinstance(listing.get("vlist"), list) else []
+        items = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            bvid = row.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("pic"),
+                author=row.get("author"), mid=row.get("mid"),
+                duration=row.get("length"),
+                views=row.get("play"), danmaku=row.get("review"),
+                pubdate=row.get("created"),
+            ))
+        page_info = data.get("page") if isinstance(data.get("page"), dict) else {}
+        total = page_info.get("count")
+        nxt = str(page + 1) if isinstance(total, int) and page * 30 < total else None
+        return {"items": items, "next": nxt}
+
+    def _author_sets(self, mid):
+        data = self._data(
+            "/x/polymer/web-space/seasons_series_list?mid=%s&page_num=1&page_size=20" % quote(mid)
+        )
+        lists = data.get("items_lists") if isinstance(data.get("items_lists"), dict) else {}
+        sets = []
+        for kind, field, id_field in (
+            ("season", "seasons_list", "season_id"),
+            ("series", "series_list", "series_id"),
+        ):
+            for row in lists.get(field) or []:
+                if not isinstance(row, dict):
+                    continue
+                meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+                ident = meta.get(id_field)
+                if ident is None:
+                    continue
+                sets.append({
+                    "type": kind,
+                    "id": str(ident),
+                    "title": _clean(meta.get("name") or meta.get("title") or ""),
+                    "count": _count(meta.get("total")) or 0,
+                    "cover": _cover(meta.get("cover")),
+                })
+        return {"sets": sets, "items": [], "next": None}
+
+    def _author_set(self, mid, set_id, cursor):
+        raw = str(set_id or "").strip()
+        kind, _, ident = raw.partition(":")
+        ident = _digits(ident, "set")
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        if kind == "season":
+            data = self._data(
+                "/x/polymer/web-space/seasons_archives_list?mid=%s&season_id=%s&page_num=%d&page_size=30&sort_reverse=false"
+                % (quote(mid), ident, page)
+            )
+        elif kind == "series":
+            data = self._data(
+                "/x/series/archives?mid=%s&series_id=%s&only_normal=true&sort=desc&pn=%d&ps=30"
+                % (quote(mid), ident, page)
+            )
+        else:
+            raise BrowseError("Invalid set")
+        rows = data.get("archives")
+        page_info = data.get("page") if isinstance(data.get("page"), dict) else {}
+        total = page_info.get("total")
+        items = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            bvid = row.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            stat = row.get("stat") if isinstance(row.get("stat"), dict) else {}
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("pic"),
+                duration=row.get("duration"),
+                views=stat.get("view"), danmaku=stat.get("danmaku"),
+                pubdate=row.get("pubdate") or row.get("ctime"),
+            ))
+        nxt = str(page + 1) if isinstance(total, int) and page * 30 < total else None
         return {"items": items, "next": nxt}
 
     # ----- playback relay -------------------------------------------------
@@ -570,6 +785,44 @@ class BrowseService:
             code, status = self.login()
         status = status if isinstance(status, dict) else {}
         return {"ok": code == 0, "state": status.get("state") or ("ready" if code == 0 else "error")}
+
+    def logout_now(self):
+        """Forget the local session: vault record, PotPlayer cookie and profile."""
+        if self.logout is None:
+            raise BrowseUnavailable("logout helper unavailable")
+        with self._play_lock:
+            code, status = self.logout()
+        status = status if isinstance(status, dict) else {}
+        return {"ok": code == 0, "state": status.get("state") or ("logged-out" if code == 0 else "error")}
+
+    # ----- in-page QR login ------------------------------------------------
+    def login_qr_start(self):
+        if self.login_qr is None:
+            raise BrowseUnavailable("login helper unavailable")
+        return self._qr_view(self.login_qr.start())
+
+    def login_qr_poll(self):
+        if self.login_qr is None:
+            raise BrowseUnavailable("login helper unavailable")
+        return self._qr_view(self.login_qr.poll())
+
+    def login_qr_cancel(self):
+        if self.login_qr is not None:
+            try:
+                self.login_qr.cancel()
+            except Exception:
+                pass
+        return {"ok": True, "state": "cancelled"}
+
+    @staticmethod
+    def _qr_view(result):
+        result = result if isinstance(result, dict) else {}
+        state = result.get("state") or "waiting"
+        view = {"ok": state != "error", "state": state, "message": result.get("message") or ""}
+        png = result.get("png")
+        if isinstance(png, (bytes, bytearray)) and png:
+            view["png"] = "data:image/png;base64," + base64.b64encode(bytes(png)).decode("ascii")
+        return view
 
 
 class BrowseHTTPServer(ThreadingHTTPServer):
@@ -656,6 +909,14 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             except Exception:
                 self._json(500, {"ok": False, "state": "internal-error"}, head)
             return
+        if parsed.path == "/api/login/qr":
+            try:
+                self._json(200, self.server.service.login_qr_poll(), head)
+            except BrowseUnavailable as exc:
+                self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)}, head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
         if parsed.path.startswith("/icons/"):
             raw_name = parsed.path[len("/icons/"):]
             name = raw_name[:-4] if raw_name.endswith(".svg") else raw_name
@@ -689,6 +950,7 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
                 payload = self.server.service.feed(
                     first("kind"), cursor=first("cursor"), q=first("q"),
                     folder=first("folder"), bvid=first("bvid"),
+                    mid=first("mid"), set_id=first("set"),
                     vertical=first("vertical") in {"1", "true", "yes"},
                 )
                 self._json(200, {"ok": True, **payload}, head)
@@ -706,7 +968,7 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             self._json(403, {"ok": False, "state": "forbidden"})
             return
         parsed = urlsplit(self.path)
-        if parsed.path not in {"/api/play", "/api/login"}:
+        if parsed.path not in {"/api/play", "/api/login", "/api/login/qr", "/api/login/qr/cancel", "/api/logout"}:
             self._json(404, {"ok": False, "state": "not-found"})
             return
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -731,8 +993,14 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
         try:
             if parsed.path == "/api/play":
                 self._json(200, self.server.service.play_url(body.get("url")))
-            else:
+            elif parsed.path == "/api/login":
                 self._json(200, self.server.service.login_now())
+            elif parsed.path == "/api/login/qr":
+                self._json(200, self.server.service.login_qr_start())
+            elif parsed.path == "/api/login/qr/cancel":
+                self._json(200, self.server.service.login_qr_cancel())
+            else:
+                self._json(200, self.server.service.logout_now())
         except BrowseError as exc:
             self._json(400, {"ok": False, "state": "bad-request", "detail": str(exc)})
         except BrowseUnavailable as exc:

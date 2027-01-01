@@ -6,99 +6,162 @@
 <meta name="referrer" content="no-referrer">
 <title>Bilibili 列表</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg: #17181a; --bg2: #1d1f22; --panel: #1f2225; --line: #2a2d31;
+    --text: #e6e7e9; --muted: #8f9399; --accent: #fb7299; --chip: #26292d;
+  }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { font-size: clamp(12.5px, calc(10px + 0.42vw), 18px); scrollbar-gutter: stable; }
   html, body { margin: 0; }
-  body { background: #17181a; color: #e6e7e9; font: 13px/1.45 "Microsoft YaHei UI", "Segoe UI", sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; background: #1d1f22; border-bottom: 1px solid #2a2d31; padding: 6px 8px 6px; display: flex; flex-direction: column; gap: 6px; }
-  .row { display: flex; gap: 6px; align-items: center; }
-  button { background: #26292d; color: #cfd1d4; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
+  body { background: var(--bg); color: var(--text); font: 1rem/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3a3e44; border-radius: 5px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: #4a5058; }
+
+  header { position: sticky; top: 0; z-index: 10; background: var(--bg2); border-bottom: 1px solid var(--line); padding: .45rem .55rem; display: flex; flex-direction: column; gap: .4rem; }
+  .row { display: flex; gap: .35rem; align-items: center; }
+  .spacer { flex: 1; }
+  button { background: var(--chip); color: #cfd1d4; border: 0; border-radius: .45rem; padding: .3rem .65rem; cursor: pointer; font: inherit; }
   button:hover { background: #31353a; }
-  .icon { display: inline-block; width: 18px; height: 18px; background-color: currentColor; flex: none;
+  button:disabled { opacity: .55; cursor: default; }
+  .icon { display: inline-block; width: 1.35rem; height: 1.35rem; background-color: currentColor; flex: none;
           -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
-  .tab { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; }
-  .tab.on { background: #fb7299; color: #fff; }
-  .tab:hover { background: #31353a; color: #e6e7e9; }
-  .tab.on:hover { background: #fb7299; color: #fff; }
-  .tool { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; position: relative; }
-  .tool:hover { color: #fff; }
-  .tool.on { color: #fb7299; }
-  .tool .dot { position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #fb7299; display: none; }
+  .tab { padding: .38rem .6rem; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; }
+  .tab.on { background: var(--accent); color: #fff; }
+  .tab:hover { background: #31353a; color: var(--text); }
+  .tab.on:hover { background: var(--accent); color: #fff; }
+  .tool { position: relative; }
+  .tool .dot { position: absolute; right: .2rem; top: .2rem; width: .4rem; height: .4rem; border-radius: 50%; background: var(--accent); display: none; }
   .tool.has-filter .dot { display: block; }
-  #tools .spacer { flex: 1; }
-  .brand { width: 18px; height: 18px; flex: none; border-radius: 4px; object-fit: contain; }
-  input[type=search] { flex: 1; min-width: 0; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 4px 8px; font: inherit; }
-  #me { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  main { padding: 6px 6px 28px; }
-  main.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; align-items: start; }
-  .card { display: flex; gap: 8px; padding: 5px 6px; border-radius: 8px; cursor: pointer; position: relative; }
+  .avatarBtn img { width: 1.35rem; height: 1.35rem; border-radius: 50%; object-fit: cover; display: block; background: #2a2d31; }
+  .avatarBtn.open { background: #31353a; color: #fff; }
+
+  input[type=search] { flex: 1; min-width: 0; background: var(--chip); border: 1px solid #33373c; color: var(--text); border-radius: .45rem; padding: .32rem .6rem; font: inherit; }
+  #q::placeholder { color: #6f7378; }
+  .chips { flex-wrap: wrap; }
+  .chip { background: var(--chip); border-radius: .9rem; padding: .16rem .7rem; cursor: pointer; font-size: .92rem; white-space: nowrap; color: #cfd1d4; }
+  .chip.on { background: var(--accent); color: #fff; }
+  .chip:hover { background: #31353a; }
+  .chip.on:hover { background: var(--accent); color: #fff; }
+  #authorBar { flex-wrap: nowrap; }
+  #authorName { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+  #authorBar .chip { flex: none; }
+
+  main { padding: .45rem .45rem 2rem; }
+  main.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .55rem; align-items: start; }
+  .card { display: flex; gap: .55rem; padding: .32rem .4rem; border-radius: .55rem; cursor: pointer; position: relative; }
   .card:hover { background: #212428; }
-  .card.pending { background: #212428; outline: 1px solid #fb7299; }
+  .card.pending { background: #212428; outline: 1px solid var(--accent); }
   .card.playing { outline: 1px solid rgba(251, 114, 153, .55); }
   body.busy .card { cursor: default; }
-  body.busy .card:not(.pending) { opacity: .55; }
-  .thumb { position: relative; flex: 0 0 128px; height: 72px; border-radius: 5px; overflow: hidden; background: #2a2d31; }
+  body.busy .card:not(.pending):not(.handed) { opacity: .55; }
+  .thumb { position: relative; flex: 0 0 9.6rem; height: 5.4rem; border-radius: .4rem; overflow: hidden; background: #2a2d31; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.72); color: #fff; border-radius: 3px; padding: 0 4px; font-size: 11px; }
-  .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #fb7299; }
-  .badge { position: absolute; left: 4px; top: 4px; background: #fb7299; color: #fff; border-radius: 3px; padding: 0 4px; font-size: 10px; display: none; }
+  .thumbchip { background: rgba(0, 0, 0, .72); color: #fff; border-radius: .25rem; padding: 0 .3rem; font-size: .85rem; line-height: 1.5; display: inline-flex; align-items: center; gap: .15rem; }
+  .thumbchip .icon { width: .9rem; height: .9rem; }
+  .dur { position: absolute; right: .3rem; bottom: .3rem; }
+  .cstats { position: absolute; left: .3rem; bottom: .3rem; display: flex; gap: .25rem; max-width: calc(100% - 4rem); overflow: hidden; }
+  .bar { position: absolute; left: 0; bottom: 0; height: .2rem; background: var(--accent); }
+  .badge { position: absolute; left: .3rem; top: .3rem; background: var(--accent); color: #fff; border-radius: .2rem; padding: 0 .3rem; font-size: .8rem; display: none; }
   .card.playing .badge, .card.handed .badge { display: block; }
-  .mask { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 4px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 11px; text-align: center; padding: 2px; }
+  .mask { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: .25rem; background: rgba(0, 0, 0, .62); color: #fff; font-size: .85rem; text-align: center; padding: .15rem; }
   .card.pending .mask, .card.handed .mask { display: flex; }
   .card.playing .mask { display: none; }
-  .spin { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fb7299; border-radius: 50%; animation: spin .8s linear infinite; }
+  .spin { width: 1.3rem; height: 1.3rem; border: 2px solid rgba(255, 255, 255, .3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .sub { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .note { text-align: center; color: #8f9399; padding: 14px 8px; }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+  .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
+  .sub { color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: .25rem; min-height: 1.2em; overflow: hidden; }
+  .tag { color: var(--accent); background: rgba(251, 114, 153, .12); border-radius: .2rem; padding: 0 .25rem; font-size: .82rem; flex: none; line-height: 1.45; }
+  .author { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+  a.author { cursor: pointer; }
+  a.author:hover { color: var(--accent); }
+  .time { color: var(--muted); flex: none; }
+  .note { text-align: center; color: var(--muted); padding: .9rem .5rem; font-size: .95rem; }
   main.grid2 .note { grid-column: 1 / -1; }
-  main.grid2 .card { flex-direction: column; gap: 5px; padding: 4px 4px 6px; }
+  main.grid2 .card { flex-direction: column; gap: .3rem; padding: .25rem .25rem .4rem; }
   main.grid2 .thumb { flex: none; width: 100%; height: auto; aspect-ratio: 16 / 9; }
-  main.grid2 .title { font-size: 12px; line-height: 1.35; }
-  main.grid2 .sub { font-size: 11px; }
-  .chips { flex-wrap: wrap; }
-  .chip { background: #26292d; border-radius: 12px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
-  .chip.on { background: #fb7299; color: #fff; }
-  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.86); color: #fff; padding: 6px 12px; border-radius: 14px; display: none; z-index: 30; max-width: 92%; text-align: center; }
-  #toast button { margin-left: 8px; background: #fb7299; color: #fff; }
-  #panel { position: absolute; right: 8px; top: calc(100% - 2px); width: 248px; background: #1f2225; border: 1px solid #2f3337; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 20; font-size: 12px; }
-  #panel[hidden] { display: none; }
-  .pgroup { display: flex; flex-direction: column; gap: 4px; }
-  .plabel { color: #8f9399; font-size: 11px; }
-  .pseg { display: flex; gap: 6px; }
-  .pseg button { flex: 1; padding: 4px 8px; }
-  .pseg button.on { background: #fb7299; color: #fff; }
-  .prow2 { display: flex; align-items: center; gap: 6px; }
-  .prow2 input { width: 70px; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 3px 6px; font: inherit; }
-  .pcheck { display: flex; align-items: center; gap: 6px; cursor: pointer; color: #cfd1d4; }
+  main.grid2 .title { font-size: .95rem; line-height: 1.35; }
+  main.grid2 .sub { font-size: .85rem; }
+
+  #panel, #meCard { position: absolute; right: .5rem; top: calc(100% - .1rem); background: var(--panel); border: 1px solid #2f3337; border-radius: .7rem; padding: .7rem .8rem; display: flex; flex-direction: column; gap: .6rem; box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .5); z-index: 20; font-size: .92rem; }
+  #panel { width: 19rem; }
+  #meCard { width: 17rem; }
+  .pgroup { display: flex; flex-direction: column; gap: .25rem; }
+  .plabel { color: var(--muted); font-size: .86rem; }
+  .pseg { display: flex; gap: .4rem; }
+  .pseg button { flex: 1; padding: .25rem .5rem; }
+  .pseg button.on { background: var(--accent); color: #fff; }
+  .prow2 { display: flex; align-items: center; gap: .4rem; }
+  .prow2 input { width: 4.6rem; background: var(--chip); border: 1px solid #33373c; color: var(--text); border-radius: .45rem; padding: .2rem .4rem; font: inherit; }
+  .pcheck { display: flex; align-items: center; gap: .4rem; cursor: pointer; color: #cfd1d4; }
   .pcheck input { margin: 0; }
   .pfoot { display: flex; justify-content: space-between; }
-  .pfoot button { padding: 3px 10px; }
-  .phint { color: #6f7378; font-size: 11px; }
+  .pfoot button { padding: .2rem .7rem; }
+  .phint { color: #6f7378; font-size: .82rem; }
+
+  .meHead { display: flex; gap: .6rem; align-items: center; min-width: 0; }
+  .meHead img { width: 2.6rem; height: 2.6rem; border-radius: 50%; object-fit: cover; background: #2a2d31; flex: none; }
+  .meText { min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+  .meName { font-weight: 600; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meMeta { color: var(--muted); font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meTags { display: flex; gap: .35rem; flex-wrap: wrap; }
+  .meTag { background: var(--chip); border-radius: .3rem; padding: .05rem .4rem; font-size: .82rem; color: #cfd1d4; }
+  .meTag.vip { color: #f0c674; }
+  #logoutBtn { background: #2f2226; color: #ff8fa8; }
+  #logoutBtn:hover { background: #3d2a30; }
+  .confirm { color: #cfd1d4; font-size: .9rem; line-height: 1.5; }
+  .confirmBtns { display: flex; gap: .4rem; justify-content: flex-end; }
+  #logoutOk { background: var(--accent); color: #fff; }
+  #logoutOk:hover { background: #e75d86; }
+
+  #login { position: fixed; inset: 0; z-index: 40; background: rgba(15, 16, 18, .93); display: flex; align-items: center; justify-content: center; padding: 1rem; overflow: auto; }
+  .loginCard { background: var(--panel); border: 1px solid #2f3337; border-radius: .8rem; padding: 1.1rem 1.2rem; display: flex; flex-direction: column; align-items: center; gap: .55rem; max-width: 21rem; width: 100%; box-shadow: 0 .6rem 2rem rgba(0, 0, 0, .55); }
+  .loginTitle { font-size: 1.08rem; font-weight: 600; }
+  .qrBox { width: 11rem; height: 11rem; background: #fff; border-radius: .5rem; display: flex; align-items: center; justify-content: center; padding: .4rem; }
+  .qrBox img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  #qrMsg { font-size: .95rem; color: #cfd1d4; text-align: center; min-height: 1.4em; }
+  .loginHint { color: var(--muted); font-size: .82rem; text-align: center; line-height: 1.5; }
+  .loginBtns { display: flex; gap: .5rem; }
+
+  #toast { position: fixed; left: 50%; bottom: .9rem; transform: translateX(-50%); background: rgba(0, 0, 0, .86); color: #fff; padding: .4rem .8rem; border-radius: .9rem; display: none; z-index: 60; max-width: 92%; text-align: center; font-size: .95rem; }
+  #toast button { margin-left: .5rem; background: var(--accent); color: #fff; }
 </style>
 </head>
 <body>
 <header>
-  <div class="row" id="tabs">
-    <button class="tab on" data-kind="home" title="首页" aria-label="首页"></button>
-    <button class="tab" data-kind="dynamic" title="动态" aria-label="动态"></button>
-    <button class="tab" data-kind="favorites" title="收藏" aria-label="收藏"></button>
-    <button class="tab" data-kind="history" title="历史" aria-label="历史"></button>
-    <button class="tab" data-kind="related" title="相关" aria-label="相关"></button>
-  </div>
-  <form class="row" id="searchForm">
-    <input type="search" id="q" placeholder="搜索视频">
-    <button type="submit" class="tool" id="searchBtn" title="搜索" aria-label="搜索"></button>
-  </form>
-  <div class="row" id="tools">
-    <img class="brand" src="/icons/bili" alt="">
-    <span id="me"></span>
+  <div class="row" id="topRow">
+    <nav class="row" id="tabs">
+      <button type="button" class="tab on" data-kind="home" title="首页" aria-label="首页"></button>
+      <button type="button" class="tab" data-kind="dynamic" title="动态" aria-label="动态"></button>
+      <button type="button" class="tab" data-kind="favorites" title="收藏" aria-label="收藏"></button>
+      <button type="button" class="tab" data-kind="history" title="历史" aria-label="历史"></button>
+      <button type="button" class="tab" data-kind="related" title="相关" aria-label="相关"></button>
+    </nav>
     <span class="spacer"></span>
-    <button type="button" class="tool" id="settingsBtn" title="设置：布局 / 时长过滤 / 竖屏过滤" aria-label="设置"><span class="dot"></span></button>
-    <button type="button" class="tool" id="refresh" title="刷新当前列表（已在顶部时再按 Home 也可刷新）"></button>
+    <button type="button" class="tab tool" id="refresh" title="刷新当前列表（已在顶部时再按 Home 也可刷新）" aria-label="刷新"></button>
+    <button type="button" class="tab tool" id="settingsBtn" title="设置：布局 / 时长过滤 / 竖屏过滤" aria-label="设置"><span class="dot"></span></button>
+    <button type="button" class="tab avatarBtn" id="avatarBtn" title="账户" aria-label="账户">
+      <img id="avatarImg" alt="" hidden><i class="icon" id="avatarIcon"></i>
+    </button>
   </div>
+  <form class="row" id="searchForm" hidden>
+    <input type="search" id="q" placeholder="搜索视频" autocomplete="off">
+    <button type="submit" class="tab tool" id="searchBtn" title="搜索" aria-label="搜索"></button>
+  </form>
   <div class="row chips" id="favRow" hidden></div>
+  <div class="row" id="authorBar" hidden>
+    <button type="button" class="tab" id="authorBack" title="返回" aria-label="返回"></button>
+    <span id="authorName"></span>
+    <span class="spacer"></span>
+    <span class="chip" id="authorArcBtn">投稿</span>
+    <span class="chip" id="authorSetsBtn">合集与系列</span>
+  </div>
+  <div class="row chips" id="setRow" hidden></div>
+
   <div id="panel" hidden>
     <div class="pgroup">
       <div class="plabel">布局</div>
@@ -124,9 +187,43 @@
       <button type="button" id="closePanel">完成</button>
     </div>
   </div>
+
+  <div id="meCard" hidden>
+    <div class="meHead">
+      <img id="meAvatar" alt="" hidden>
+      <div class="meText">
+        <div class="meName" id="meName"></div>
+        <div class="meMeta" id="meMeta"></div>
+      </div>
+    </div>
+    <div class="meTags" id="meTags" hidden></div>
+    <button type="button" id="logoutBtn">退出登录</button>
+    <div id="logoutConfirm" hidden>
+      <div class="confirm">确定退出登录？将清除本机保存的会话，之后需要重新扫码登录才能播放。</div>
+      <div class="confirmBtns">
+        <button type="button" id="logoutCancel">取消</button>
+        <button type="button" id="logoutOk">确定退出</button>
+      </div>
+    </div>
+  </div>
 </header>
+
 <main id="list"></main>
 <div id="toast"></div>
+
+<div id="login" hidden>
+  <div class="loginCard">
+    <div class="loginTitle">扫码登录哔哩哔哩</div>
+    <div class="qrBox"><img id="qrImg" alt="登录二维码" hidden></div>
+    <div id="qrMsg">正在获取二维码…</div>
+    <div class="loginHint">请使用手机哔哩哔哩 App 扫码并确认；登录成功后会自动进入。</div>
+    <div class="loginBtns">
+      <button type="button" id="qrRefreshBtn">刷新二维码</button>
+      <button type="button" id="qrLaterBtn">稍后再说</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
@@ -134,10 +231,14 @@
   var listEl = document.getElementById("list");
   var tabsEl = document.getElementById("tabs");
   var favRow = document.getElementById("favRow");
+  var authorBar = document.getElementById("authorBar");
+  var authorNameEl = document.getElementById("authorName");
+  var authorArcBtn = document.getElementById("authorArcBtn");
+  var authorSetsBtn = document.getElementById("authorSetsBtn");
+  var setRow = document.getElementById("setRow");
   var searchForm = document.getElementById("searchForm");
   var qInput = document.getElementById("q");
   var toastEl = document.getElementById("toast");
-  var meEl = document.getElementById("me");
   var refreshBtn = document.getElementById("refresh");
   var settingsBtn = document.getElementById("settingsBtn");
   var panel = document.getElementById("panel");
@@ -145,28 +246,46 @@
   var minInput = document.getElementById("minDur");
   var maxInput = document.getElementById("maxDur");
   var hideVertInput = document.getElementById("hideVertical");
+  var avatarBtn = document.getElementById("avatarBtn");
+  var avatarImg = document.getElementById("avatarImg");
+  var avatarIcon = document.getElementById("avatarIcon");
+  var meCard = document.getElementById("meCard");
+  var meAvatar = document.getElementById("meAvatar");
+  var meName = document.getElementById("meName");
+  var meMeta = document.getElementById("meMeta");
+  var meTags = document.getElementById("meTags");
+  var logoutBtn = document.getElementById("logoutBtn");
+  var logoutConfirm = document.getElementById("logoutConfirm");
+  var logoutCancel = document.getElementById("logoutCancel");
+  var logoutOk = document.getElementById("logoutOk");
+  var loginEl = document.getElementById("login");
+  var qrImg = document.getElementById("qrImg");
+  var qrMsg = document.getElementById("qrMsg");
 
   var DEFAULTS = { cols: 1, minDur: "", maxDur: "", hideVertical: false };
   var prefs = loadPrefs();
 
-  var state = {
-    kind: "home", cursor: "", q: "", folder: "", bvid: "", loading: false, done: true,
-    seq: 0, busy: false, playToken: 0, cards: {}, seen: {}, hidden: 0, streak: 0
-  };
-  var folders = [];
+  var session = { state: "unknown" };
+  var viewCache = {};
+  var current = null;
+  var lastBrowseView = null;
+  var folders = null;
+  var foldersLoading = null;
+  var lastFolder = "";
+  var lastBvid = loadLastBvid();
+  var authorSets = {};
+  var lastSet = {};
+  var play = { bvid: "", state: "", token: 0, busy: false };
+  var FILL_STREAK_LIMIT = 6;
 
+  // ----- preferences ------------------------------------------------------
   function loadPrefs() {
     try {
       var raw = localStorage.getItem("biliBrowsePrefs");
       if (raw) {
         var p = JSON.parse(raw) || {};
         function num(v) { return (typeof v === "number" && isFinite(v) && v >= 0) ? v : ""; }
-        return {
-          cols: p.cols === 2 ? 2 : 1,
-          minDur: num(p.minDur),
-          maxDur: num(p.maxDur),
-          hideVertical: !!p.hideVertical
-        };
+        return { cols: p.cols === 2 ? 2 : 1, minDur: num(p.minDur), maxDur: num(p.maxDur), hideVertical: !!p.hideVertical };
       }
       var cols = localStorage.getItem("biliBrowseCols") === "2" ? 2 : 1;
       return { cols: cols, minDur: "", maxDur: "", hideVertical: false };
@@ -178,9 +297,7 @@
       localStorage.setItem("biliBrowseCols", String(prefs.cols));
     } catch (e) {}
   }
-  function filtersActive() {
-    return prefs.minDur !== "" || prefs.maxDur !== "" || prefs.hideVertical;
-  }
+  function filtersActive() { return prefs.minDur !== "" || prefs.maxDur !== "" || prefs.hideVertical; }
   function passes(item) {
     var d = Number(item.duration) || 0;
     if (d > 0) {
@@ -190,23 +307,6 @@
     if (prefs.hideVertical && item.vertical === true) return false;
     return true;
   }
-
-  function setIcon(el, name) { el.style.setProperty("--icon", "url(/icons/" + name + ".svg)"); }
-  function makeIcon(name) {
-    var i = document.createElement("i");
-    i.className = "icon";
-    setIcon(i, name);
-    return i;
-  }
-  function initChrome() {
-    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) {
-      b.appendChild(makeIcon(b.getAttribute("data-kind")));
-    });
-    document.getElementById("searchBtn").appendChild(makeIcon("search"));
-    refreshBtn.appendChild(makeIcon("refresh"));
-    settingsBtn.insertBefore(makeIcon("settings"), settingsBtn.firstChild);
-  }
-
   function applyPrefs() {
     listEl.classList.toggle("grid2", prefs.cols === 2);
     Array.prototype.forEach.call(segCols.querySelectorAll("button"), function (b) {
@@ -218,12 +318,27 @@
     settingsBtn.classList.toggle("has-filter", filtersActive());
   }
 
+  // ----- small helpers ----------------------------------------------------
+  function setIcon(el, name) { el.style.setProperty("--icon", "url(/icons/" + name + ".svg)"); }
+  function makeIcon(name) { var i = document.createElement("i"); i.className = "icon"; setIcon(i, name); return i; }
+  function initChrome() {
+    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab[data-kind]"), function (b) {
+      b.appendChild(makeIcon(b.getAttribute("data-kind")));
+    });
+    document.getElementById("searchBtn").appendChild(makeIcon("search"));
+    refreshBtn.appendChild(makeIcon("refresh"));
+    settingsBtn.insertBefore(makeIcon("settings"), settingsBtn.firstChild);
+    setIcon(avatarIcon, "user");
+    document.getElementById("authorBack").appendChild(makeIcon("back"));
+  }
   function toast(text, ms) {
     toastEl.textContent = text;
     toastEl.style.display = "block";
     clearTimeout(toast._timer);
     if (ms) toast._timer = setTimeout(function () { toastEl.style.display = "none"; }, ms);
   }
+  function fetchJson(url) { return fetch(url).then(function (r) { return r.json(); }); }
+  function showError(data) { toast("加载失败：" + ((data && (data.detail || data.state)) || "未知错误"), 3500); }
 
   function fmtDur(sec) {
     sec = Math.max(0, Math.floor(Number(sec) || 0));
@@ -231,25 +346,139 @@
     var mm = (h > 0 && m < 10 ? "0" : "") + m;
     return (h > 0 ? h + ":" : "") + mm + ":" + (s < 10 ? "0" + s : s);
   }
-
-  function lastBvid() {
-    try { return localStorage.getItem("biliBrowseLastBvid") || ""; } catch (e) { return ""; }
+  function fmtCount(n) {
+    n = Number(n);
+    if (!isFinite(n) || n < 0) return "";
+    if (n < 10000) return String(Math.round(n));
+    if (n < 100000000) {
+      var w = n / 10000;
+      return (w >= 100 ? String(Math.round(w)) : String(Math.round(w * 10) / 10)) + "万";
+    }
+    var y = n / 100000000;
+    return String(Math.round(y * 10) / 10) + "亿";
   }
-  function setLastBvid(bvid) {
-    try { localStorage.setItem("biliBrowseLastBvid", bvid); } catch (e) {}
+  function fmtWhen(sec) {
+    if (!sec) return "";
+    var ms = Number(sec) * 1000;
+    if (!isFinite(ms) || ms <= 0) return "";
+    var now = Date.now();
+    var diff = now - ms;
+    if (diff < 0) diff = 0;
+    if (diff < 60000) return "刚刚";
+    if (diff < 3600000) return Math.floor(diff / 60000) + "分钟前";
+    if (diff < 86400000) return Math.floor(diff / 3600000) + "小时前";
+    if (diff < 172800000) return "昨天";
+    var d = new Date(ms), t = new Date(now);
+    var mm = ("0" + (d.getMonth() + 1)).slice(-2), dd = ("0" + d.getDate()).slice(-2);
+    if (d.getFullYear() === t.getFullYear()) return mm + "-" + dd;
+    return d.getFullYear() + "-" + mm + "-" + dd;
+  }
+  function fmtCoins(n) {
+    n = Number(n);
+    if (!isFinite(n)) return "";
+    return Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1);
+  }
+  function loadLastBvid() { try { return localStorage.getItem("biliBrowseLastBvid") || ""; } catch (e) { return ""; } }
+  function setLastBvid(bvid) { try { localStorage.setItem("biliBrowseLastBvid", bvid); } catch (e) {} }
+
+  // ----- smooth wheel scrolling -------------------------------------------
+  var smooth = { target: null, raf: 0, last: 0 };
+  function maxScroll() { return Math.max(0, document.documentElement.scrollHeight - window.innerHeight); }
+  function cancelSmooth() {
+    if (smooth.raf) { cancelAnimationFrame(smooth.raf); smooth.raf = 0; }
+    smooth.target = null;
+    smooth.last = 0;
+  }
+  function jumpTo(y) { cancelSmooth(); window.scrollTo(0, Math.max(0, y)); }
+  function smoothStep(ts) {
+    smooth.raf = 0;
+    if (smooth.target === null) return;
+    var max = maxScroll();
+    if (smooth.target > max) smooth.target = max;
+    var cur = window.scrollY;
+    var diff = smooth.target - cur;
+    if (Math.abs(diff) < 1.5) { window.scrollTo(0, smooth.target); smooth.target = null; smooth.last = 0; return; }
+    var dt = (smooth.last && ts) ? Math.min(64, Math.max(0, ts - smooth.last)) : 16.7;
+    smooth.last = ts || 0;
+    var factor = 1 - Math.exp(-dt / 60);
+    window.scrollTo(0, cur + diff * factor);
+    smooth.raf = requestAnimationFrame(smoothStep);
+  }
+  function startSmooth() { if (!smooth.raf) { smooth.last = 0; smooth.raf = requestAnimationFrame(smoothStep); } }
+  window.addEventListener("wheel", function (ev) {
+    if (ev.ctrlKey || ev.defaultPrevented) return;
+    var t = ev.target;
+    if (t && t.closest && t.closest("#login,#panel,#meCard")) return;
+    var delta = ev.deltaY;
+    if (ev.deltaMode === 1) delta *= 32;
+    else if (ev.deltaMode === 2) delta *= window.innerHeight;
+    if (!delta) return;
+    ev.preventDefault();
+    var base = (smooth.target === null) ? window.scrollY : smooth.target;
+    smooth.target = Math.max(0, Math.min(maxScroll(), base + delta));
+    startSmooth();
+  }, { passive: false });
+  window.addEventListener("mousedown", function () { cancelSmooth(); });
+  window.addEventListener("keydown", function (ev) {
+    var keys = ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "End", " "];
+    if (keys.indexOf(ev.key) >= 0) smooth.target = null;
+  });
+
+  // ----- views and cards ---------------------------------------------------
+  function viewKey(kind, o) {
+    return [kind, o.mid || "", o.q || "", o.folder || "", o.bvid || "", o.set || ""].join("|");
+  }
+  function getView(kind, opts) {
+    opts = opts || {};
+    var key = viewKey(kind, opts);
+    var v = viewCache[key];
+    if (!v) {
+      v = {
+        key: key, kind: kind, tab: opts.tab || "",
+        q: opts.q || "", folder: opts.folder || "", bvid: opts.bvid || "",
+        mid: opts.mid || "", authorName: opts.authorName || "", set: opts.set || "",
+        items: [], seen: {}, nodes: {}, cursor: "", done: false, loading: false,
+        loaded: false, seq: 0, hidden: 0, streak: 0, scrollY: 0, note: ""
+      };
+      viewCache[key] = v;
+    }
+    if (opts.authorName) v.authorName = opts.authorName;
+    if (opts.tab) v.tab = opts.tab;
+    return v;
+  }
+  function isAuthorKind(kind) { return kind === "author" || kind === "author_sets" || kind === "author_set"; }
+  function setView(mid, s, authorName) {
+    lastSet[mid] = s.type + ":" + s.id;
+    return getView("author_set", { mid: mid, set: s.type + ":" + s.id, authorName: authorName || "" });
+  }
+  function viewParams(v) {
+    var p = new URLSearchParams();
+    p.set("kind", v.kind);
+    p.set("cursor", v.cursor || "");
+    if (v.q) p.set("q", v.q);
+    if (v.folder) p.set("folder", v.folder);
+    if (v.bvid) p.set("bvid", v.bvid);
+    if (v.mid) p.set("mid", v.mid);
+    if (v.set) p.set("set", v.set);
+    if (prefs.hideVertical) p.set("vertical", "1");
+    return p.toString();
   }
 
-  function fetchJson(url) { return fetch(url).then(function (r) { return r.json(); }); }
-
-  function showError(data) {
-    var text = (data && (data.detail || data.state)) || "未知错误";
-    toast("加载失败：" + text, 3500);
+  function statChip(icon, text) {
+    var span = document.createElement("span");
+    span.className = "thumbchip cstat";
+    span.appendChild(makeIcon(icon));
+    var t = document.createElement("span");
+    t.textContent = text;
+    span.appendChild(t);
+    return span;
   }
 
-  function card(item) {
+  function buildCard(item, view) {
     var node = document.createElement("div");
     node.className = "card";
     node.setAttribute("data-bvid", item.bvid);
+
     var thumb = document.createElement("div");
     thumb.className = "thumb";
     if (item.cover) {
@@ -259,9 +488,14 @@
       img.src = item.cover;
       thumb.appendChild(img);
     }
+    var stats = document.createElement("div");
+    stats.className = "cstats";
+    if (item.views !== null && item.views !== undefined) stats.appendChild(statChip("play", fmtCount(item.views)));
+    if (item.danmaku !== null && item.danmaku !== undefined) stats.appendChild(statChip("danmaku", fmtCount(item.danmaku)));
+    if (stats.children.length) thumb.appendChild(stats);
     if (item.duration) {
       var dur = document.createElement("span");
-      dur.className = "dur";
+      dur.className = "thumbchip dur";
       dur.textContent = fmtDur(item.duration);
       thumb.appendChild(dur);
     }
@@ -281,28 +515,118 @@
     spin.className = "spin";
     mask.appendChild(spin);
     thumb.appendChild(mask);
+
     var info = document.createElement("div");
     info.className = "info";
     var title = document.createElement("div");
     title.className = "title";
     title.textContent = item.title || "(无标题)";
+    info.appendChild(title);
     var sub = document.createElement("div");
     sub.className = "sub";
-    sub.textContent = [item.author, item.meta].filter(Boolean).join(" · ");
-    info.appendChild(title);
-    info.appendChild(sub);
+    if (item.tag) {
+      var tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = item.tag;
+      sub.appendChild(tag);
+    }
+    var authorText = item.author || (view && isAuthorKind(view.kind) ? view.authorName : "");
+    if (authorText) {
+      if (item.mid) {
+        var a = document.createElement("a");
+        a.className = "author";
+        a.textContent = authorText;
+        a.title = "查看 UP 主主页";
+        a.addEventListener("click", function (ev) { ev.stopPropagation(); openAuthor(item, authorText); });
+        sub.appendChild(a);
+      } else {
+        var s = document.createElement("span");
+        s.className = "author";
+        s.textContent = authorText;
+        sub.appendChild(s);
+      }
+    }
+    var when = fmtWhen(item.pubdate || item.viewed_at);
+    if (when) {
+      if (sub.children.length) {
+        var dot = document.createElement("span");
+        dot.className = "time";
+        dot.textContent = "·";
+        sub.appendChild(dot);
+      }
+      var t = document.createElement("span");
+      t.className = "time";
+      t.textContent = when;
+      sub.appendChild(t);
+    }
+    if (sub.children.length) info.appendChild(sub);
     node.appendChild(thumb);
     node.appendChild(info);
-    node.addEventListener("click", function () { playItem(item, node); });
-    state.cards[item.bvid] = node;
+    node.addEventListener("click", function () { playItem(item); });
+    if (play.bvid === item.bvid && play.state) node.classList.add(play.state);
+    if (view) view.nodes[item.bvid] = node;
     return node;
   }
 
-  function note(text) {
-    var node = document.createElement("div");
-    node.className = "note";
-    node.textContent = text;
-    listEl.appendChild(node);
+  function noteText(v) {
+    if (v.note) return v.note;
+    if (!v.done) return "";
+    var has = false;
+    for (var i = 0; i < v.items.length; i++) { if (passes(v.items[i])) { has = true; break; } }
+    if (!has) return v.hidden ? ("没有符合筛选条件的内容（已隐藏 " + v.hidden + " 条）") : "这里没有内容";
+    if (v.hidden) return "已到底部 · 已隐藏 " + v.hidden + " 条";
+    return "已到底部";
+  }
+  function updateNote(v) {
+    if (v !== current) return;
+    var old = listEl.querySelector(".note");
+    if (old) old.remove();
+    var text = noteText(v);
+    if (!text) return;
+    var n = document.createElement("div");
+    n.className = "note";
+    n.textContent = text;
+    listEl.appendChild(n);
+  }
+  function collect(v, items) {
+    var added = 0;
+    items.forEach(function (item) {
+      if (!item || !item.bvid) return;
+      if (v.seen[item.bvid]) return;
+      v.seen[item.bvid] = true;
+      v.items.push(item);
+      if (!passes(item)) { v.hidden += 1; return; }
+      added += 1;
+    });
+    return added;
+  }
+  function appendNodes(v, items) {
+    var added = 0;
+    var frag = document.createDocumentFragment();
+    items.forEach(function (item) {
+      if (!item || !item.bvid) return;
+      if (v.seen[item.bvid]) return;
+      v.seen[item.bvid] = true;
+      v.items.push(item);
+      if (!passes(item)) { v.hidden += 1; return; }
+      frag.appendChild(buildCard(item, v));
+      added += 1;
+    });
+    if (added) listEl.appendChild(frag);
+    return added;
+  }
+  function renderAll(v) {
+    v.nodes = {};
+    v.hidden = 0;
+    v.streak = 0;
+    listEl.textContent = "";
+    var frag = document.createDocumentFragment();
+    v.items.forEach(function (item) {
+      if (!passes(item)) { v.hidden += 1; return; }
+      frag.appendChild(buildCard(item, v));
+    });
+    listEl.appendChild(frag);
+    updateNote(v);
   }
 
   function viewportShort() {
@@ -310,264 +634,401 @@
     var h = Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0);
     return h - window.innerHeight < 160;
   }
-
-  var FILL_STREAK_LIMIT = 6;
-
-  function ensureFilled() {
-    if (state.loading || state.done) return;
-    if (state.kind === "related" && !state.bvid) return;
-    if (state.streak >= FILL_STREAK_LIMIT) {
-      // Several pages in a row produced nothing visible (filter too strict).
-      state.done = true;
-      note("当前筛选条件下没有更多内容（已隐藏 " + state.hidden + " 条）");
+  function ensureFilled(v) {
+    if (!v || v !== current) return;
+    if (v.loading || v.done) return;
+    if (v.kind === "related" && !v.bvid) return;
+    if (v.streak >= FILL_STREAK_LIMIT) {
+      v.done = true;
+      v.note = "当前筛选条件下没有更多内容（已隐藏 " + v.hidden + " 条）";
+      updateNote(v);
       return;
     }
     if (!viewportShort()) return;
-    load(false);
+    load(v, false);
   }
 
-  function load(reset) {
+  function load(v, reset) {
     if (reset) {
-      state.seq += 1;
-      state.cursor = "";
-      state.done = false;
-      state.loading = false;
-      state.cards = {};
-      state.seen = {};
-      state.hidden = 0;
-      state.streak = 0;
-      listEl.textContent = "";
+      v.seq += 1;
+      v.cursor = "";
+      v.done = false;
+      v.loading = false;
+      v.loaded = false;
+      v.items = [];
+      v.seen = {};
+      v.hidden = 0;
+      v.streak = 0;
+      v.note = "";
+      if (v === current) { v.nodes = {}; listEl.textContent = ""; }
     }
-    if (state.loading || state.done) return;
-    if (state.kind === "related" && !state.bvid) {
-      state.done = true;
-      note("先播放一个视频才会出现相关推荐");
+    if (v.loading || v.done) return;
+    if (v.kind === "related" && !v.bvid) {
+      v.loaded = true; v.done = true; v.note = "先播放一个视频才会出现相关推荐";
+      updateNote(v); return;
+    }
+    v.loading = true;
+    var seq = v.seq;
+    var prevCursor = v.cursor;
+    fetchJson("/api/feed?" + viewParams(v)).then(function (data) {
+      if (seq !== v.seq) return;
+      v.loading = false;
+      v.loaded = true;
+      if (!data.ok) {
+        v.done = true;
+        v.note = "加载失败：" + ((data && (data.detail || data.state)) || "未知错误");
+        if (v === current) { showError(data); updateNote(v); }
+        return;
+      }
+      var items = data.items || [];
+      if (data.sets) { authorSets[v.mid] = data.sets; }
+      var added = (v === current) ? appendNodes(v, items) : collect(v, items);
+      if (added > 0) v.streak = 0; else v.streak += 1;
+      var next = data.next || "";
+      v.done = !next || (next === prevCursor && !items.length);
+      v.cursor = next;
+      if (v === current) {
+        if (v.kind === "author_sets") {
+          var sets = authorSets[v.mid] || [];
+          if (sets.length) { switchTo(setView(v.mid, sets[0], v.authorName)); return; }
+          v.done = true;
+          v.note = "该作者没有合集或系列";
+        }
+        updateNote(v);
+        ensureFilled(v);
+      }
+    }).catch(function () {
+      if (seq !== v.seq) return;
+      v.loading = false;
+      v.done = true;
+      v.note = "本地服务无响应";
+      if (v === current) { toast("本地服务无响应", 3000); updateNote(v); }
+    });
+  }
+
+  // ----- header chrome per view -------------------------------------------
+  function searchHint(v) {
+    if (v.kind === "home" || v.kind === "search") return "搜索视频";
+    if (v.kind === "favorites") return "搜索当前收藏夹";
+    if (v.kind === "author") return "搜索该 UP 主的投稿";
+    return null;
+  }
+  function renderFolderChips(v) {
+    favRow.textContent = "";
+    (folders || []).forEach(function (f) {
+      var chip = document.createElement("span");
+      chip.className = "chip" + (String(f.id) === String(v.folder) ? " on" : "");
+      chip.textContent = f.title + " (" + f.count + ")";
+      chip.addEventListener("click", function () {
+        lastFolder = String(f.id);
+        switchTo(getView("favorites", { folder: f.id, tab: "favorites" }));
+      });
+      favRow.appendChild(chip);
+    });
+  }
+  function renderSetChips(v) {
+    setRow.textContent = "";
+    (authorSets[v.mid] || []).forEach(function (s) {
+      var id = s.type + ":" + s.id;
+      var chip = document.createElement("span");
+      chip.className = "chip" + (v.kind === "author_set" && v.set === id ? " on" : "");
+      var title = s.title || "";
+      var prefix = (s.type === "season" ? "合集·" : "系列·");
+      if (title.indexOf("合集") === 0 || title.indexOf("系列") === 0) prefix = "";
+      chip.textContent = prefix + title + " (" + s.count + ")";
+      chip.addEventListener("click", function () { switchTo(setView(v.mid, s, v.authorName)); });
+      setRow.appendChild(chip);
+    });
+  }
+  function syncChrome() {
+    var v = current;
+    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab[data-kind]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-kind") === (v.tab || ""));
+    });
+    var hint = searchHint(v);
+    searchForm.hidden = hint === null;
+    if (hint !== null) {
+      qInput.placeholder = hint;
+      if (document.activeElement !== qInput) qInput.value = v.q || "";
+    }
+    var showFav = v.kind === "favorites";
+    favRow.hidden = !showFav;
+    if (showFav) renderFolderChips(v);
+    var isAuthor = isAuthorKind(v.kind);
+    authorBar.hidden = !isAuthor;
+    if (isAuthor) {
+      authorNameEl.textContent = v.authorName || ("UID " + v.mid);
+      authorArcBtn.classList.toggle("on", v.kind === "author");
+      authorSetsBtn.classList.toggle("on", v.kind !== "author");
+    }
+    var showSets = v.kind === "author_sets" || v.kind === "author_set";
+    setRow.hidden = !showSets;
+    if (showSets) renderSetChips(v);
+    settingsBtn.classList.toggle("has-filter", filtersActive());
+  }
+
+  function switchTo(view) {
+    if (!view) return;
+    if (view.kind === "author_sets" && authorSets[view.mid] !== undefined && authorSets[view.mid].length) {
+      view = setView(view.mid, authorSets[view.mid][0], view.authorName);
+    }
+    if (current) current.scrollY = window.scrollY;
+    if (current && !isAuthorKind(current.kind) && isAuthorKind(view.kind)) lastBrowseView = current;
+    current = view;
+    viewCache[view.key] = view;
+    cancelSmooth();
+    syncChrome();
+    renderAll(view);
+    jumpTo(view.scrollY || 0);
+    if (!view.loaded && !view.loading) load(view, false);
+    ensureFilled(view);
+  }
+
+  // ----- tabs, favorites, author, search ------------------------------------
+  function openTab(kind) {
+    if (kind === "home") { switchTo(getView("home", { tab: "home" })); return; }
+    if (kind === "dynamic") { switchTo(getView("dynamic", { tab: "dynamic" })); return; }
+    if (kind === "history") { switchTo(getView("history", { tab: "history" })); return; }
+    if (kind === "related") { switchTo(getView("related", { bvid: lastBvid, tab: "related" })); return; }
+    if (kind === "favorites") { openFavorites(); return; }
+  }
+  function ensureFolders() {
+    if (folders) return Promise.resolve(folders);
+    if (foldersLoading) return foldersLoading;
+    foldersLoading = fetchJson("/api/feed?kind=favfolders").then(function (data) {
+      foldersLoading = null;
+      if (data && data.ok) { folders = data.folders || []; return folders; }
+      showError(data);
+      return null;
+    }).catch(function () { foldersLoading = null; toast("本地服务无响应", 3000); return null; });
+    return foldersLoading;
+  }
+  function openFavorites() {
+    ensureFolders().then(function (list) {
+      if (!list) return;
+      if (!list.length) {
+        var empty = getView("favorites", { folder: "", tab: "favorites" });
+        empty.loaded = true; empty.done = true; empty.note = "没有收藏夹";
+        switchTo(empty);
+        return;
+      }
+      var chosen = list[0];
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].id) === String(lastFolder)) { chosen = list[i]; break; }
+      }
+      lastFolder = String(chosen.id);
+      switchTo(getView("favorites", { folder: chosen.id, tab: "favorites" }));
+    });
+  }
+  function openAuthor(item, name) {
+    if (!item.mid) return;
+    switchTo(getView("author", { mid: String(item.mid), authorName: name || item.author || "" }));
+  }
+  function openAuthorSets(mid, authorName) {
+    var sets = authorSets[mid];
+    if (sets && sets.length) {
+      var chosen = sets[0];
+      for (var i = 0; i < sets.length; i++) {
+        if (sets[i].type + ":" + sets[i].id === lastSet[mid]) { chosen = sets[i]; break; }
+      }
+      switchTo(setView(mid, chosen, authorName));
       return;
     }
-    state.loading = true;
-    var seq = state.seq;
-    var prevCursor = state.cursor;
-    var params = new URLSearchParams({
-      kind: state.kind, cursor: state.cursor || "", q: state.q || "",
-      folder: state.folder || "", bvid: state.bvid || ""
-    });
-    if (prefs.hideVertical) params.set("vertical", "1");
-    fetchJson("/api/feed?" + params.toString()).then(function (data) {
-      if (seq !== state.seq) return;
-      state.loading = false;
-      if (!data.ok) { state.done = true; showError(data); return; }
-      var items = data.items || [];
-      var added = 0;
-      items.forEach(function (item) {
-        if (!item || !item.bvid) return;
-        if (state.seen[item.bvid]) return;
-        state.seen[item.bvid] = true;
-        if (!passes(item)) { state.hidden += 1; return; }
-        listEl.appendChild(card(item));
-        added += 1;
-      });
-      if (added > 0) state.streak = 0; else state.streak += 1;
-      var next = data.next || "";
-      state.done = !next || (next === prevCursor && !items.length);
-      state.cursor = next;
-      if (state.done) {
-        if (!listEl.children.length) {
-          note(state.hidden ? "没有符合筛选条件的内容（已隐藏 " + state.hidden + " 条）" : "这里没有内容");
-        } else if (state.hidden) {
-          note("已到底部 · 已隐藏 " + state.hidden + " 条");
-        } else {
-          note("已到底部");
-        }
-      }
-      ensureFilled();
-    }).catch(function () {
-      if (seq !== state.seq) return;
-      state.loading = false; state.done = true;
-      toast("本地服务无响应", 3000);
-    });
+    switchTo(getView("author_sets", { mid: mid, authorName: authorName || "" }));
   }
 
-  function refreshSession() {
-    fetchJson("/api/session").then(function (data) {
-      if (data.ok && data.state === "ready") meEl.textContent = "已登录：" + (data.uname || "");
-      else meEl.textContent = "未登录：点击视频会提示扫码登录";
-    }).catch(function () { meEl.textContent = ""; });
+  function refreshCurrent() {
+    refreshSession();
+    var v = current;
+    if (!v) return;
+    if (v.kind === "favorites" && !folders) { openFavorites(); return; }
+    jumpTo(0);
+    load(v, true);
   }
 
-  function clearPlayMarks() {
-    Object.keys(state.cards).forEach(function (bvid) {
-      state.cards[bvid].classList.remove("pending", "handed", "playing");
-    });
+  // ----- playback -----------------------------------------------------------
+  function setPlayState(state) {
+    play.state = state;
+    var node = current && current.nodes[play.bvid];
+    if (node) {
+      node.classList.remove("pending", "handed", "playing");
+      if (state) node.classList.add(state);
+    }
   }
-
-  function settlePlay(bvid, klass, toastText, toastMs) {
-    var node = state.cards[bvid];
-    if (node) node.classList.remove("pending", "handed");
-    if (node && klass) node.classList.add(klass);
-    state.busy = false;
+  function settlePlay(state, toastText, toastMs) {
+    play.busy = false;
     document.body.classList.remove("busy");
+    setPlayState(state);
     if (toastText !== undefined) toast(toastText, toastMs);
   }
-
-  function waitForPlayback(bvid, token) {
+  function waitForPlayback(token) {
     var tries = 0;
     function tick() {
-      if (token !== state.playToken) return;
+      if (token !== play.token) return;
       tries += 1;
       fetchJson("/api/play-status").then(function (data) {
-        if (token !== state.playToken) return;
-        if (data && data.playing) {
-          settlePlay(bvid, "playing", "PotPlayer 已开始播放", 1800);
-          return;
-        }
+        if (token !== play.token) return;
+        if (data && data.playing) { settlePlay("playing", "PotPlayer 已开始播放", 1800); return; }
         next();
       }).catch(next);
     }
     function next() {
       if (tries < 40) setTimeout(tick, 300);
-      else settlePlay(bvid, "", "已交给 PotPlayer 播放（未确认）", 2500);
+      else settlePlay("", "已交给 PotPlayer 播放（未确认）", 2500);
     }
     setTimeout(tick, 250);
   }
-
-  function showLoginPrompt(item, node) {
-    toastEl.textContent = "B 站会话已失效，需要重新登录。";
-    var btn = document.createElement("button");
-    btn.textContent = "扫码登录";
-    btn.addEventListener("click", function () {
-      btn.disabled = true;
-      toast("已打开扫码窗口，请在手机上确认…", 0);
-      fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
-          if (res.ok) { refreshSession(); toast("登录成功，继续播放…", 1200); playItem(item, node); }
-          else { settlePlay(item.bvid, "", "登录未完成：" + (res.state || "error"), 3000); }
-        })
-        .catch(function () { settlePlay(item.bvid, "", "登录请求失败", 3000); });
-    });
-    toastEl.appendChild(btn);
-    toastEl.style.display = "block";
-    clearTimeout(toast._timer);
-  }
-
-  function playItem(item, node) {
-    if (state.busy) return;
-    state.busy = true;
-    state.playToken += 1;
-    var token = state.playToken;
+  function playItem(item) {
+    if (play.busy) return;
+    play.busy = true;
+    play.token += 1;
+    var token = play.token;
+    play.bvid = item.bvid;
+    setPlayState("pending");
     document.body.classList.add("busy");
-    clearPlayMarks();
-    if (node) node.classList.add("pending");
     toast("正在检查会话并同步 Cookie…", 0);
     fetch("/api/play", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: item.url })
     }).then(function (r) { return r.json(); }).then(function (data) {
-      if (token !== state.playToken) return;
+      if (token !== play.token) return;
       if (data.ok && data.state === "ready") {
         setLastBvid(item.bvid);
+        lastBvid = item.bvid;
         if (window.chrome && window.chrome.webview) {
           window.chrome.webview.postMessage({ type: "potPlayer.video-click", url: item.url });
         } else {
           window.open(item.url, "_blank");
         }
-        if (node) { node.classList.remove("pending"); node.classList.add("handed"); }
+        setPlayState("handed");
         toast("已交给 PotPlayer，等待开始播放…", 0);
         refreshSession();
         var dm = data.danmaku;
-        if (dm === "started" || dm === "running" || dm === "external") {
-          waitForPlayback(item.bvid, token);
-        } else {
-          setTimeout(function () {
-            if (token === state.playToken) settlePlay(item.bvid, "", "已交给 PotPlayer 播放", 2200);
-          }, 1500);
-        }
+        if (dm === "started" || dm === "running" || dm === "external") waitForPlayback(token);
+        else setTimeout(function () { if (token === play.token) settlePlay("", "已交给 PotPlayer 播放", 2200); }, 1500);
       } else if (data.state === "login-required" || data.state === "expired" ||
                  data.state === "authorization-revoked" || data.state === "pending") {
-        state.busy = false;
+        play.busy = false;
         document.body.classList.remove("busy");
-        if (node) node.classList.remove("pending");
-        showLoginPrompt(item, node);
+        setPlayState("");
+        showLoginOverlay();
       } else {
-        settlePlay(item.bvid, "", "未能续期：" + (data.state || "error"), 4000);
+        settlePlay("", "未能续期：" + (data.state || "error"), 4000);
       }
     }).catch(function () {
-      if (token !== state.playToken) return;
-      settlePlay(item.bvid, "", "本地服务无响应", 4000);
+      if (token !== play.token) return;
+      settlePlay("", "本地服务无响应", 4000);
     });
   }
 
-  function loadFolders() {
-    favRow.hidden = false;
-    favRow.textContent = "";
-    fetchJson("/api/feed?kind=favfolders").then(function (data) {
-      if (!data.ok) { showError(data); return; }
-      folders = data.folders || [];
-      folders.forEach(function (folder, index) {
-        var chip = document.createElement("span");
-        chip.className = "chip" + (index === 0 ? " on" : "");
-        chip.textContent = folder.title + " (" + folder.count + ")";
-        chip.addEventListener("click", function () {
-          Array.prototype.forEach.call(favRow.children, function (c) { c.className = "chip"; });
-          chip.className = "chip on";
-          state.folder = folder.id;
-          load(true);
-        });
-        favRow.appendChild(chip);
-      });
-      if (folders.length) { state.folder = folders[0].id; load(true); }
-      else note("没有收藏夹");
-    }).catch(function () { toast("本地服务无响应", 3000); });
+  // ----- session, avatar card, logout ----------------------------------------
+  function makeTag(text, cls) {
+    var s = document.createElement("span");
+    s.className = "meTag" + (cls ? " " + cls : "");
+    s.textContent = text;
+    return s;
+  }
+  function renderSession() {
+    var ready = session.state === "ready";
+    avatarBtn.title = ready ? (session.uname || "账户") : "未登录 · 点击扫码登录";
+    var face = ready && session.face ? session.face : "";
+    if (face) { avatarImg.src = face; avatarImg.hidden = false; avatarIcon.hidden = true; }
+    else { avatarImg.hidden = true; avatarIcon.hidden = false; avatarImg.removeAttribute("src"); }
+    meAvatar.hidden = !face;
+    if (face) meAvatar.src = face; else meAvatar.removeAttribute("src");
+    meName.textContent = ready ? (session.uname || "已登录") : "未登录";
+    meMeta.textContent = ready
+      ? ("UID " + (session.mid !== null && session.mid !== undefined ? session.mid : "-") + (session.level ? " · LV" + session.level : ""))
+      : "扫码登录后可同步收藏、历史与推荐";
+    meTags.textContent = "";
+    if (ready) {
+      if (session.vip) meTags.appendChild(makeTag(session.vip, "vip"));
+      if (session.coins !== null && session.coins !== undefined) meTags.appendChild(makeTag("硬币 " + fmtCoins(session.coins)));
+    }
+    meTags.hidden = !meTags.children.length;
+    logoutBtn.hidden = !ready;
+    logoutConfirm.hidden = true;
+    logoutOk.disabled = false;
+  }
+  function refreshSession() {
+    return fetchJson("/api/session").then(function (data) {
+      if (data && data.ok && data.state === "ready") {
+        session = data;
+        renderSession();
+        hideLoginOverlay();
+      } else {
+        session = { state: "login-required" };
+        renderSession();
+        showLoginOverlay();
+      }
+    }).catch(function () {});
   }
 
-  function refreshCurrent() {
-    refreshSession();
-    if (state.kind === "favorites" && !folders.length) { loadFolders(); return; }
-    load(true);
+  // ----- in-page QR login -----------------------------------------------------
+  var qr = { token: 0, timer: 0, visible: false, state: "idle" };
+  function qrDefaultMessage(state) {
+    if (state === "waiting") return "请使用手机哔哩哔哩 App 扫描二维码";
+    if (state === "scanned") return "已扫码，请在手机上确认登录";
+    if (state === "expired") return "二维码已失效，请点击刷新二维码";
+    if (state === "saving") return "登录成功，正在保存会话…";
+    if (state === "error") return "登录遇到问题，请点击刷新二维码重试";
+    if (state === "cancelled") return "登录已取消";
+    return "正在获取二维码…";
+  }
+  function stopQrPolling() { qr.token += 1; clearTimeout(qr.timer); }
+  function showLoginOverlay() {
+    if (qr.visible) return;
+    qr.visible = true;
+    loginEl.hidden = false;
+    startQr();
+  }
+  function hideLoginOverlay() {
+    if (!qr.visible) return;
+    qr.visible = false;
+    stopQrPolling();
+    loginEl.hidden = true;
+    fetch("/api/login/qr/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(function () {});
+  }
+  function startQr() {
+    stopQrPolling();
+    var token = qr.token;
+    qr.state = "starting";
+    qrMsg.textContent = "正在获取二维码…";
+    qrImg.hidden = true;
+    fetch("/api/login/qr", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (token !== qr.token || !qr.visible) return;
+        if (applyQr(data)) scheduleQrPoll(token);
+      })
+      .catch(function () { if (token === qr.token) qrMsg.textContent = "本地服务无响应，请点击刷新二维码"; });
+  }
+  function scheduleQrPoll(token) {
+    clearTimeout(qr.timer);
+    qr.timer = setTimeout(function () {
+      if (token !== qr.token || !qr.visible) return;
+      fetchJson("/api/login/qr").then(function (data) {
+        if (token !== qr.token || !qr.visible) return;
+        if (applyQr(data)) scheduleQrPoll(token);
+      }).catch(function () { scheduleQrPoll(token); });
+    }, 600);
+  }
+  function applyQr(data) {
+    data = data || {};
+    if (data.png) { qrImg.src = data.png; qrImg.hidden = false; }
+    qr.state = data.state || "waiting";
+    qrMsg.textContent = data.message || qrDefaultMessage(qr.state);
+    if (qr.state === "success") { stopQrPolling(); qrMsg.textContent = "登录成功，正在刷新…"; location.reload(); return false; }
+    if (qr.state === "error" || qr.state === "cancelled" || qr.state === "idle") return false;
+    return true;
   }
 
+  // ----- settings panel -------------------------------------------------------
   function openPanel(show) {
     panel.hidden = !show;
     settingsBtn.classList.toggle("on", show);
+    if (show) meCard.hidden = true;
   }
-
-  initChrome();
-  applyPrefs();
-
-  tabsEl.addEventListener("click", function (event) {
-    var button = event.target.closest("button[data-kind]");
-    if (!button) return;
-    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) { b.classList.remove("on"); });
-    button.classList.add("on");
-    state.kind = button.getAttribute("data-kind");
-    state.q = "";
-    favRow.hidden = true;
-    if (state.kind === "favorites") { loadFolders(); return; }
-    if (state.kind === "related") state.bvid = lastBvid();
-    load(true);
-  });
-
-  refreshBtn.addEventListener("click", function () { refreshCurrent(); });
-
-  settingsBtn.addEventListener("click", function (event) {
-    event.stopPropagation();
-    openPanel(panel.hidden);
-  });
-  document.getElementById("closePanel").addEventListener("click", function () { openPanel(false); });
-  document.addEventListener("click", function (event) {
-    if (panel.hidden) return;
-    if (panel.contains(event.target) || settingsBtn.contains(event.target)) return;
-    openPanel(false);
-  });
-
-  segCols.addEventListener("click", function (event) {
-    var b = event.target.closest("button[data-cols]");
-    if (!b) return;
-    prefs.cols = Number(b.getAttribute("data-cols")) === 2 ? 2 : 1;
-    savePrefs(); applyPrefs();
-    ensureFilled();
-  });
-
   function readNumber(input) {
     var raw = (input.value || "").trim();
     if (raw === "") return "";
@@ -575,61 +1036,150 @@
     if (!isFinite(n) || n < 0) return "";
     return Math.round(n);
   }
-  function onDurationChange() {
-    var next = readNumber(minInput);
-    var nextMax = readNumber(maxInput);
-    if (next === prefs.minDur && nextMax === prefs.maxDur) return;
-    prefs.minDur = next;
-    prefs.maxDur = nextMax;
+  function reapplyFilters(reload) {
     savePrefs(); applyPrefs();
-    if (state.kind !== "search") load(true);
-    else toast("已应用时长过滤", 900);
+    var v = current;
+    if (!v) return;
+    if (reload) { load(v, true); return; }
+    renderAll(v);
+    ensureFilled(v);
   }
+  function onDurationChange() {
+    var next = readNumber(minInput), nextMax = readNumber(maxInput);
+    if (next === prefs.minDur && nextMax === prefs.maxDur) return;
+    prefs.minDur = next; prefs.maxDur = nextMax;
+    reapplyFilters(false);
+  }
+
+  // ----- events -----------------------------------------------------------------
+  tabsEl.addEventListener("click", function (event) {
+    var button = event.target.closest("button[data-kind]");
+    if (!button) return;
+    openTab(button.getAttribute("data-kind"));
+  });
+  refreshBtn.addEventListener("click", function () { refreshCurrent(); });
+  settingsBtn.addEventListener("click", function (event) {
+    event.stopPropagation();
+    openPanel(panel.hidden);
+  });
+  document.getElementById("closePanel").addEventListener("click", function () { openPanel(false); });
+  document.addEventListener("click", function (event) {
+    if (!panel.hidden && !panel.contains(event.target) && !settingsBtn.contains(event.target)) openPanel(false);
+    if (!meCard.hidden && !meCard.contains(event.target) && !avatarBtn.contains(event.target)) meCard.hidden = true;
+  });
+
+  avatarBtn.addEventListener("click", function (event) {
+    event.stopPropagation();
+    if (session.state !== "ready") { showLoginOverlay(); return; }
+    var show = meCard.hidden;
+    meCard.hidden = !show;
+    avatarBtn.classList.toggle("open", show);
+    if (show) {
+      logoutBtn.hidden = false; logoutConfirm.hidden = true; logoutOk.disabled = false;
+      openPanel(false);
+    }
+  });
+  avatarImg.addEventListener("error", function () { avatarImg.hidden = true; avatarIcon.hidden = false; });
+  meAvatar.addEventListener("error", function () { meAvatar.hidden = true; });
+
+  logoutBtn.addEventListener("click", function () { logoutBtn.hidden = true; logoutConfirm.hidden = false; });
+  logoutCancel.addEventListener("click", function () { logoutConfirm.hidden = true; logoutBtn.hidden = false; });
+  logoutOk.addEventListener("click", function () {
+    logoutOk.disabled = true;
+    logoutOk.textContent = "正在退出…";
+    fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data && data.ok) { toast("已退出登录", 1200); location.reload(); return; }
+        logoutOk.disabled = false; logoutOk.textContent = "确定退出";
+        toast("退出登录失败，请重试", 2500);
+      })
+      .catch(function () {
+        logoutOk.disabled = false; logoutOk.textContent = "确定退出";
+        toast("本地服务无响应", 2500);
+      });
+  });
+
+  document.getElementById("qrRefreshBtn").addEventListener("click", function () { startQr(); });
+  document.getElementById("qrLaterBtn").addEventListener("click", function () { hideLoginOverlay(); });
+
+  segCols.addEventListener("click", function (event) {
+    var b = event.target.closest("button[data-cols]");
+    if (!b) return;
+    prefs.cols = Number(b.getAttribute("data-cols")) === 2 ? 2 : 1;
+    savePrefs(); applyPrefs();
+    ensureFilled(current);
+  });
   minInput.addEventListener("change", onDurationChange);
   maxInput.addEventListener("change", onDurationChange);
   hideVertInput.addEventListener("change", function () {
-    prefs.hideVertical = !!hideVertInput.checked;
-    savePrefs(); applyPrefs();
-    load(true);
+    var next = !!hideVertInput.checked;
+    if (next === prefs.hideVertical) return;
+    prefs.hideVertical = next;
+    reapplyFilters(true);
   });
   document.getElementById("resetPrefs").addEventListener("click", function () {
     prefs = { cols: DEFAULTS.cols, minDur: DEFAULTS.minDur, maxDur: DEFAULTS.maxDur, hideVertical: DEFAULTS.hideVertical };
     savePrefs(); applyPrefs();
-    load(true);
+    if (current) { renderAll(current); ensureFilled(current); }
   });
 
   searchForm.addEventListener("submit", function (event) {
     event.preventDefault();
-    state.q = qInput.value.trim();
-    if (!state.q) return;
-    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) { b.classList.remove("on"); });
-    favRow.hidden = true;
-    state.kind = "search";
-    load(true);
+    var q = qInput.value.trim();
+    var v = current;
+    if (!v) return;
+    if (v.kind === "home" || v.kind === "search") {
+      if (!q) return;
+      switchTo(getView("search", { q: q }));
+    } else if (v.kind === "favorites") {
+      switchTo(getView("favorites", { folder: v.folder, q: q, tab: "favorites" }));
+    } else if (v.kind === "author") {
+      switchTo(getView("author", { mid: v.mid, q: q, authorName: v.authorName }));
+    }
+  });
+
+  document.getElementById("authorBack").addEventListener("click", function () {
+    switchTo(lastBrowseView || getView("home", { tab: "home" }));
+  });
+  authorArcBtn.addEventListener("click", function () {
+    var v = current;
+    if (v) switchTo(getView("author", { mid: v.mid, authorName: v.authorName }));
+  });
+  authorSetsBtn.addEventListener("click", function () {
+    var v = current;
+    if (v) openAuthorSets(v.mid, v.authorName);
   });
 
   var resizeTimer = null;
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(ensureFilled, 200);
+    resizeTimer = setTimeout(function () { ensureFilled(current); }, 200);
   });
   window.addEventListener("scroll", function () {
-    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320) load(false);
-  });
+    if (!current) return;
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320) load(current, false);
+  }, { passive: true });
 
   window.addEventListener("keydown", function (event) {
     if (event.key !== "Home" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     var tag = event.target && event.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
+    event.preventDefault();
     if (window.scrollY <= 2) {
-      event.preventDefault();
+      cancelSmooth();
       refreshCurrent();
       toast("已刷新", 900);
+    } else {
+      smooth.target = 0;
+      startSmooth();
     }
   });
 
+  initChrome();
+  applyPrefs();
   refreshSession();
-  load(true);
+  switchTo(getView("home", { tab: "home" }));
   setInterval(function () { fetch("/api/ping").catch(function () {}); }, 30000);
 })();
 </script>

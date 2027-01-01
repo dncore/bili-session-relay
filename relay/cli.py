@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from .browser_api import BrowserProtocol, HOME
@@ -43,6 +44,7 @@ from .dpapi import _crypt
 from .locking import LockTimeout, instance_lock
 from .open_flow import perform_open
 from .potplayer import (
+    clear_cookie,
     default_config,
     launch_potplayer,
     local_server_port,
@@ -401,6 +403,189 @@ def login_session(pw, base, vault, engine, config, *, relogin, no_sync, browser_
     return result
 
 
+class BrowseQrLogin:
+    """Background official QR login whose state the local browse page polls.
+
+    start() returns immediately; a worker thread drives the dedicated headless
+    profile and the official login page, then finalises the session exactly
+    like the Tk QR panel. Only a state, a short message and the official QR
+    PNG are exposed; cookie values never leave the worker.
+    """
+
+    def __init__(self, base, vault, engine, config, *, no_sync=False, timeout=300.0, lock_timeout=20.0):
+        self.base = base
+        self.vault = vault
+        self.engine = engine
+        self.config = config
+        self.no_sync = bool(no_sync)
+        self.timeout = float(timeout)
+        self.lock_timeout = float(lock_timeout)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        self._state = "idle"
+        self._message = ""
+        self._png = None
+
+    def start(self):
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return self._snapshot()
+            self._stop.clear()
+            self._state = "starting"
+            self._message = "正在获取二维码…"
+            self._png = None
+            self._thread = threading.Thread(target=self._run, name="browse-qr-login", daemon=True)
+            self._thread.start()
+            return self._snapshot()
+
+    def poll(self):
+        with self._lock:
+            return self._snapshot()
+
+    def cancel(self):
+        self._stop.set()
+        with self._lock:
+            if self._state in {"starting", "waiting", "scanned", "expired", "saving"}:
+                self._state = "cancelled"
+                self._message = "登录已取消"
+
+    def _snapshot(self):
+        return {"state": self._state, "message": self._message, "png": self._png}
+
+    def _set(self, state, message="", png=None):
+        with self._lock:
+            self._state = state
+            self._message = message
+            if png:
+                self._png = png
+
+    def _run(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error as BrowserError
+        except ImportError:
+            self._set("error", "缺少 Playwright 组件，无法在面板内登录")
+            return
+        try:
+            with instance_lock(self.base, timeout=self.lock_timeout):
+                with sync_playwright() as pw:
+                    ctx = context(pw, self.base, False)
+                    try:
+                        self._drive(ctx)
+                    finally:
+                        _close_context(ctx)
+        except LockTimeout:
+            self._set("error", "正在处理其它会话任务，请稍后重试")
+        except (BrowserError, BrowserUnavailable):
+            self._set("error", "无法启动专用浏览器，请稍后重试")
+        except CorruptStore:
+            self._set("error", "本地会话存储异常，无法完成登录")
+        except Exception:
+            self._set("error", "登录过程出错，请重试")
+
+    def _drive(self, ctx):
+        page = ctx.pages[0]
+        page.goto(HOME, wait_until="domcontentloaded", timeout=45000)
+        if quick_login_ready(ctx, page) and existing_session_valid(page):
+            self._set("saving", "已登录，正在保存会话…")
+            code, status = _finish_login(self.base, self.vault, self.engine, self.config, page,
+                                         relogin=True, no_sync=self.no_sync)
+            self._finish(code, status)
+            return
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+        probe = HeadlessQrLogin(ctx, page)
+        png = probe.wait_for_qr(timeout=15.0)
+        if png is None:
+            self._set("error", "登录页没有显示二维码，请点击刷新重试")
+            return
+        self._set("waiting", "请使用手机哔哩哔哩 App 扫描二维码", png=png)
+        deadline = time.monotonic() + self.timeout
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            result = probe.poll() or {}
+            state = result.get("state", "waiting")
+            if state == "authenticated":
+                self._set("saving", "登录成功，正在保存会话…")
+                code, status = _finish_login(self.base, self.vault, self.engine, self.config, page,
+                                             relogin=True, no_sync=self.no_sync)
+                self._finish(code, status)
+                return
+            if state == "cancelled":
+                self._set("cancelled", "登录已取消")
+                return
+            if state == "error":
+                self._set("error", result.get("message") or "登录遇到问题，请重试")
+                return
+            if state == "expired":
+                self._set("expired", "二维码已失效，正在刷新…")
+                refreshed = probe.refresh_qr(timeout=12.0) or {}
+                if self._stop.is_set():
+                    break
+                if refreshed.get("state") == "cancelled":
+                    self._set("cancelled", "登录已取消")
+                    return
+                if refreshed.get("png"):
+                    self._set("waiting", "请使用手机哔哩哔哩 App 扫描二维码", png=refreshed.get("png"))
+                    continue
+                self._set("error", refreshed.get("message") or "刷新二维码失败，请点击刷新重试")
+                return
+            if state == "scanned":
+                self._set("scanned", result.get("message") or "已扫码，请在手机上确认登录", png=result.get("png"))
+            else:
+                self._set("waiting", result.get("message") or "请使用手机哔哩哔哩 App 扫描二维码", png=result.get("png"))
+            self._stop.wait(0.35)
+        if self._stop.is_set():
+            self._set("cancelled", "登录已取消")
+        else:
+            self._set("expired", "二维码已过期，请点击刷新重试")
+
+    def _finish(self, code, status):
+        status = status if isinstance(status, dict) else {}
+        if code == 0 and status.get("state") == "ready":
+            self._set("success", "登录成功")
+        else:
+            self._set("error", "登录未完成，请重试")
+
+
+def logout_session(base, vault, engine, config, *, no_sync=False):
+    """Forget the local session: vault record, PotPlayer cookie, browser profile."""
+    out = {"state": "logged-out", "vault": "unchanged", "config": "unchanged", "profile": "unchanged"}
+    base = Path(base)
+    try:
+        record = engine.read()
+    except CorruptStore:
+        record = None
+    if record is not None and vault.path.exists():
+        try:
+            backups = base / "backups"
+            backups.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(vault.path, backups / ("credentials.vault.before-logout-%s.bin" % int(time.time())))
+        except OSError:
+            pass
+    try:
+        vault.remove(engine.profile)
+        out["vault"] = "removed"
+    except CorruptStore:
+        out["state"] = "invalid-vault"
+        return 5, out
+    if config is not None and not no_sync:
+        try:
+            out["config"] = clear_cookie(config, backup_dir=base / "backups")
+        except (OSError, ValueError):
+            out["config"] = "failed"
+    profile = (base / "chromium").resolve()
+    if profile.parent == base.resolve() and profile.name == "chromium":
+        try:
+            shutil.rmtree(profile)
+            out["profile"] = "cleared"
+        except FileNotFoundError:
+            out["profile"] = "unchanged"
+        except OSError:
+            out["profile"] = "failed"
+    if out["config"] == "failed":
+        out["state"] = "logged-out-partial"
+    return 0, out
+
+
 def status_mode(pw, base):
     ctx = context(pw, base, False)
     try:
@@ -695,7 +880,17 @@ def _browse_play_flow(args, base, vault, engine, config):
         except (CorruptStore, ValueError):
             return 5, {"state": "invalid-vault"}
 
-    return play, login
+    def logout():
+        try:
+            with instance_lock(base, timeout=args.lock_timeout):
+                return logout_session(base, vault, engine, config, no_sync=args.no_sync)
+        except LockTimeout:
+            return 5, {"state": "busy"}
+        except (OSError, ValueError):
+            return 5, {"state": "logout-failed"}
+
+    qr = BrowseQrLogin(base, vault, engine, config, no_sync=args.no_sync, lock_timeout=args.lock_timeout)
+    return play, login, logout, qr
 
 
 def browse_serve_mode(args, base, config):
@@ -706,9 +901,9 @@ def browse_serve_mode(args, base, config):
     except (OSError, RuntimeError, ValueError, CorruptStore):
         print_safe({"state": "storage-unavailable"}, 5)
         return 5
-    play, login = _browse_play_flow(args, base, vault, engine, config)
+    play, login, logout, qr = _browse_play_flow(args, base, vault, engine, config)
     service = BrowseService(
-        cookie=lambda: _browse_cookie(engine), play=play, login=login,
+        cookie=lambda: _browse_cookie(engine), play=play, login=login, logout=logout, login_qr=qr,
         icon_dir=Path(base) / "cache" / "icons", state_dir=Path(base) / "state",
     )
     idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
