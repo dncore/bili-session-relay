@@ -163,6 +163,15 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 提示 `busy` | 另一个播放请求正在处理会话，稍后再点一次。 |
 | 提示 `pending` / `unconfirmed` | 上次续期未完成或确认响应丢失；等几秒再点一次让下一次核对；不要同时打开多个登录窗口。 |
 
+### 启动慢 / 只有画面没声音 / 只有声音没画面
+
+这类现象通常来自 B 站分发的 CDN 节点与 PotPlayer 的取流，而不是会话续期。仓库带一个无打扰的探测脚本：在独立的不可见桌面启动临时 PotPlayer 实例（不触碰正在用的窗口和焦点），按秒记录音频会话、进程 IO 与新建连接，结束后自动关闭。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -Url "https://www.bilibili.com/video/BV..."
+```
+
+常用参数：`-Seconds 40`（观察时长）、`-Silence volume`（探测期间把默认输出音量临时归零，结束后恢复；默认 `mute` 为静音端点）、`-Silence none`、`-Json out.json`（保存逐秒样本）。不带 `-Url` 时会提示必填。
 ## 数据存放位置与隐私
 
 全部位于当前用户目录 `%LOCALAPPDATA%\BiliSessionRelay\`：
