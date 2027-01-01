@@ -427,13 +427,16 @@ class BrowseHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
 
-    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic):
+    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic,
+                 watch_process=None, watch=None):
         self.service = service
         self.idle_timeout = float(idle_timeout)
         self.max_lifetime = float(max_lifetime)
         self.clock = clock
         self.started_at = clock()
         self.last_activity = self.started_at
+        self.watch_process = watch_process
+        self.watch = watch or process_running
         super().__init__(address, BrowseRequestHandler)
 
     def get_request(self):
@@ -567,18 +570,41 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
 
 
 def make_server(port=DEFAULT_PORT, *, service, idle_timeout=DEFAULT_IDLE_TIMEOUT,
-                max_lifetime=DEFAULT_MAX_LIFETIME, host=DEFAULT_HOST, clock=time.monotonic):
+                max_lifetime=DEFAULT_MAX_LIFETIME, host=DEFAULT_HOST, clock=time.monotonic,
+                watch_process=None, watch=None):
     return BrowseHTTPServer((host, int(port)), service, idle_timeout=idle_timeout,
-                            max_lifetime=max_lifetime, clock=clock)
+                            max_lifetime=max_lifetime, clock=clock,
+                            watch_process=watch_process, watch=watch)
+
+
+WATCH_INTERVAL = 5.0
+
+
+def watch_expired(server, state, now):
+    """Return True when the watched process is gone. *state* is a one-item list."""
+    if not getattr(server, "watch_process", None):
+        return False
+    if now - state[0] < WATCH_INTERVAL:
+        return False
+    state[0] = now
+    return not server.watch(server.watch_process)
 
 
 def serve_until_idle(server):
-    """Serve requests and return after the idle timeout or maximum lifetime."""
+    """Serve requests until the idle timeout, max lifetime or watched process exit.
+
+    While a watched process (PotPlayer) is alive, the idle timeout is ignored:
+    the panel may be closed for a long time between F8 presses.
+    """
     server.timeout = 0.5
+    watch_state = [float("-inf")]
+    watched = bool(getattr(server, "watch_process", None))
     try:
         while True:
             now = server.clock()
-            if now - server.last_activity >= server.idle_timeout:
+            if watch_expired(server, watch_state, now):
+                break
+            if not watched and now - server.last_activity >= server.idle_timeout:
                 break
             if now - server.started_at >= server.max_lifetime:
                 break
@@ -607,6 +633,56 @@ def is_healthy(port, timeout=0.6):
     return health_payload(port, timeout=timeout) is not None
 
 
+def _windows_process_paths():
+    """Return full image paths of running processes (Windows only)."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    try:
+        psapi = ctypes.WinDLL("psapi")
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except OSError:
+        return []
+    count_max = 4096
+    array = (wintypes.DWORD * count_max)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(array, ctypes.sizeof(array), ctypes.byref(needed)):
+        return []
+    count = min(count_max, needed.value // ctypes.sizeof(wintypes.DWORD))
+    paths = []
+    for index in range(count):
+        pid = array[index]
+        if not pid:
+            continue
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(520)
+            size = wintypes.DWORD(len(buf))
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                paths.append(buf.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    return paths
+
+
+def process_running(name):
+    """True when a process whose image file name equals *name* exists.
+
+    Used to keep the transient page service alive only while PotPlayer runs.
+    Non-Windows platforms report True so the watcher never stops the server.
+    """
+    if os.name != "nt":
+        return True
+    wanted = os.path.basename(str(name)).lower()
+    for path in _windows_process_paths():
+        if os.path.basename(path).lower() == wanted:
+            return True
+    return False
+
+
 def _port_available(port, host=DEFAULT_HOST):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -631,7 +707,7 @@ def _windowless_python(executable=None):
 
 def ensure_server(port=DEFAULT_PORT, *, base=None, idle_timeout=DEFAULT_IDLE_TIMEOUT,
                   max_lifetime=DEFAULT_MAX_LIFETIME, spawn=None, health_fn=None,
-                  startup_timeout=6.0):
+                  startup_timeout=6.0, watch_process=None):
     """Return a healthy browse server URL, starting a transient one if needed."""
     port = int(port)
     if not 1 <= port <= 65535:
@@ -651,6 +727,8 @@ def ensure_server(port=DEFAULT_PORT, *, base=None, idle_timeout=DEFAULT_IDLE_TIM
     ]
     if base is not None:
         command += ["--base", str(base)]
+    if watch_process:
+        command += ["--watch-process", str(watch_process)]
     kwargs = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,

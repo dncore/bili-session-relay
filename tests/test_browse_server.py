@@ -1,6 +1,8 @@
 """Offline tests for the transient loopback browse page service."""
 import json
+import os
 import threading
+import time
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -247,6 +249,45 @@ class BrowseServerTests(unittest.TestCase):
     def test_host_header_guard(self):
         status, _headers, _body = get(self.base + "/api/ping", headers={"Host": "evil.example"})
         self.assertEqual(status, 403)
+
+    def test_watched_process_gone_stops_server_immediately(self):
+        server = make_server(0, service=self.service, idle_timeout=600, max_lifetime=600,
+                             watch_process="PotPlayerMini64.exe", watch=lambda name: False)
+        port = server.server_address[1]
+        thread = threading.Thread(target=serve_until_idle, args=(server,), daemon=True)
+        thread.start()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        with self.assertRaises((URLError, OSError)):
+            OPENER.open("http://127.0.0.1:%d/health" % port, timeout=0.5)
+
+    def test_watched_process_alive_ignores_idle_timeout_until_it_exits(self):
+        import relay.browse_server as bs
+        state = {"alive": True}
+        server = make_server(0, service=self.service, idle_timeout=0.2, max_lifetime=30,
+                             watch_process="PotPlayerMini64.exe", watch=lambda name: state["alive"])
+        thread = threading.Thread(target=serve_until_idle, args=(server,), daemon=True)
+        old = bs.WATCH_INTERVAL
+        bs.WATCH_INTERVAL = 0.15
+        try:
+            thread.start()
+            self.addCleanup(setattr, bs, "WATCH_INTERVAL", old)
+            time.sleep(0.6)
+            self.assertTrue(thread.is_alive())  # idle timeout is ignored while watched
+            state["alive"] = False
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+        finally:
+            bs.WATCH_INTERVAL = old
+
+    def test_watch_flag_reaches_server_for_other_process(self):
+        import relay.browse_server as bs
+        # A process that is certainly not running: the watcher must say False.
+        if os.name == "nt":
+            self.assertFalse(bs.process_running("definitely-not-a-real-process-xyz.exe"))
+            self.assertTrue(bs.process_running("python.exe") or bs.process_running("pythonw.exe"))
+        else:
+            self.assertTrue(bs.process_running("anything"))
 
     def test_idle_timeout_stops_transient_server(self):
         server = make_server(0, service=self.service, idle_timeout=0.25, max_lifetime=5)

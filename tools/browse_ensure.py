@@ -19,12 +19,16 @@ def main(argv=None):
     parser.add_argument("--base", type=Path, default=None)
     parser.add_argument("--idle-timeout", type=float, default=None)
     parser.add_argument("--max-lifetime", type=float, default=None)
+    parser.add_argument("--watch-process", default="PotPlayerMini64.exe",
+                        help="keep the service alive only while this process image exists (empty string disables)")
     args = parser.parse_args(argv)
     kwargs = {}
     if args.idle_timeout is not None:
         kwargs["idle_timeout"] = args.idle_timeout
     if args.max_lifetime is not None:
         kwargs["max_lifetime"] = args.max_lifetime
+    if args.watch_process:
+        kwargs["watch_process"] = args.watch_process
     try:
         result = ensure_server(args.port, base=args.base, **kwargs)
     except (BrowseServerError, OSError, ValueError) as exc:

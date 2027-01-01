@@ -700,7 +700,8 @@ def browse_serve_mode(args, base, config):
     lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime
     port = BROWSE_DEFAULT_PORT if args.port is None else args.port
     try:
-        server = make_browse_server(port, service=service, idle_timeout=idle, max_lifetime=lifetime)
+        server = make_browse_server(port, service=service, idle_timeout=idle, max_lifetime=lifetime,
+                                    watch_process=args.watch_process)
     except (OSError, RuntimeError, ValueError):
         print_safe({"state": "storage-unavailable"}, 5)
         return 5
@@ -758,6 +759,7 @@ def build_parser():
     parser.add_argument("--lock-timeout", type=float, default=45.0)
     parser.add_argument("--port", type=int, default=None, help="loopback port (default: 47291 danmaku, 47292 browse)")
     parser.add_argument("--browse-port", type=int, default=47292, help="loopback port of the local browse page")
+    parser.add_argument("--watch-process", default=None, help="browse-serve: exit when this process image is gone (e.g. PotPlayerMini64.exe)")
     parser.add_argument("--idle-timeout", type=float, default=None)
     parser.add_argument("--max-lifetime", type=float, default=None)
     return parser
