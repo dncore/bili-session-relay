@@ -27,7 +27,6 @@ POSITIONS_KEY = r"Software\DAUM\PotPlayerMini64\Positions"
 POSITIONS_VALUE = "CastListNavUrl"
 METADATA_NAME = "browser-plugin.json"
 DEFAULT_BROWSE_PORT = 47292
-BROWSE_MAX_LIFETIME = 86400
 WATCH_PROCESS = "PotPlayerMini64.exe"
 
 
@@ -89,7 +88,7 @@ def build_settings(*, port, python_exe, ensure_script):
     return {
         "url": "http://127.0.0.1:%d/" % int(port),
         "ensure_exe": exe,
-        "ensure_args": '"%s" --port %d --max-lifetime %d --watch-process %s' % (script, int(port), BROWSE_MAX_LIFETIME, WATCH_PROCESS),
+        "ensure_args": '"%s" --port %d --watch-process %s' % (script, int(port), WATCH_PROCESS),
     }
 
 

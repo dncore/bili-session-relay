@@ -86,7 +86,7 @@ class BrowserInstallTests(unittest.TestCase):
         self.assertTrue(settings["ensure_exe"].endswith("python.exe") or settings["ensure_exe"].endswith("pythonw.exe"))
         self.assertIn("browse_ensure.py", settings["ensure_args"])
         self.assertIn("--port 47292", settings["ensure_args"])
-        self.assertIn("--max-lifetime 86400", settings["ensure_args"])
+        self.assertIn("--watch-process PotPlayerMini64.exe", settings["ensure_args"])
         self.assertEqual(
             self._get_value(),
             "MediaPlayParse - Bilibili.as/MediaPlayParse - YouTube.as/" + pb.BROWSER_AS,

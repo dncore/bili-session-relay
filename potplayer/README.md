@@ -39,8 +39,8 @@
 
 ## 工作原理
 
-1. **预热**：PotPlayer 启动时 `OnInitialize()` 在后台线程里探测本地页服务，未运行就用 `HostExecuteProgram` 执行 `pythonw tools/browse_ensure.py`（它启动 `browse-serve`，等 `/health` 就绪后退出）。服务带 `--watch-process PotPlayerMini64.exe`：**只要 PotPlayer 在，服务就保持存活**（面板关着也不会被空闲回收）；PotPlayer 退出后约 5 秒内自动退出；最长存活 24 小时。
-2. **打开面板**：按 F8 时 PotPlayer 调用 `GetBroadcastListUrl()` → 脚本读 `Bilibili Browser.json`，`/health` 不通就再执行一次 `browse_ensure.py`，返回 `http://127.0.0.1:47292/`。
+1. **预热**：PotPlayer 启动时 `OnInitialize()` 起一个后台线程探测本地页服务，未运行就用 `HostExecuteProgram` 执行 `pythonw tools/browse_ensure.py`（它启动 `browse-serve`，等 `/health` 就绪后退出）。`OnInitialize` 最多等该线程 2 秒，保证启动时恢复的列表窗口能立刻连上。服务带 `--watch-process PotPlayerMini64.exe`：**只要 PotPlayer 在，服务就保持存活**（没有时长上限，面板关着也不会被空闲回收）；PotPlayer 退出后约 5 秒内自动退出。
+2. **打开面板**：本机 PotPlayer 26.10.21 的「直播/VOD 列表」窗口（F8）打开时直接加载 `HKCU\...\PotPlayerMini64\Positions\CastListNavUrl` 里记住的地址（实测 F8 不会回调 `GetBroadcastListUrl()`，所以 `install-browser` 把这个值指向本地页）。`GetBroadcastListUrl()` 仍保留同样地址并在 `/health` 不通时调用 `browse_ensure.py`，作为其它入口的兜底。
 3. **列表页**（WebView2）：顶部标签「首页 / 动态 / 收藏 / 历史 / 相关」+ 搜索框 + 刷新；滚动到底自动加载下一页；收藏页先选收藏夹（chip）再列内容；历史带观看进度条；相关使用最近一次播放的 BV 号（存在 WebView2 的 localStorage）。
 4. **点击播放**：页面 `POST /api/play` → 本地服务调用与 `potplayer://` 协议入口相同的 `maintain()`（专用无头 Chrome 查 `cookie/info` → 续期 / 换票 → 写 `Bilibili_Config.json`）→ 返回 `ready` 后页面才发送 `chrome.webview.postMessage({type:'potPlayer.video-click', url})`，PotPlayer 打开视频。
 5. **会话失效**：`/api/play` 返回 login-required / expired / pending 时，页面提示「扫码登录」→ `POST /api/login` 走 relay 的二维码小窗 → 登录成功后自动重试播放。
@@ -56,12 +56,14 @@
 | Cookie 同步 | 点击后 `Bilibili_Config.json` 的修改时间随之更新 |
 | 预热 | PotPlayer 启动（面板隐藏）后端口 47292 已处于监听 |
 | 滚动加载 | 列表页 10 → 40 张卡片（无 JS 报错） |
-| 生命周期 | PotPlayer 退出后约 5 秒，`browse-serve` 自动退出、47292 释放 |
-| 离线单测 | `node potplayer/test/bilibili_browser.test.mjs` 13 项通过；relay `unittest` 104 项通过 |
+| 生命周期 | PotPlayer 退出后约 5 秒，`browse-serve` 自动退出、47292 释放（`--max-lifetime 0 --watch-process PotPlayerMini64.exe`） |
+| F8 路径 | 面板隐藏启动后在 PotPlayer 运行中按 F8（隐藏桌面内注入）→ 窗口打开并加载本地页 → 点击卡片 → 出声（WASAPI state=1 peak≈0.3–0.77） |
+| 离线单测 | `node potplayer/test/bilibili_browser.test.mjs` 13 项通过；relay `unittest` 105 项通过 |
 
 ## 已知限制
 
 - 依赖 PotPlayer 未公开的内部行为（「直播/VOD 列表」窗口、`CastListNavUrl`、`potPlayer.video-click`、`HostExecuteProgram`），PotPlayer 升级可能失效。
-- 列表页服务的生命周期跟随 PotPlayer：PotPlayer 在就活着，PotPlayer 退出约 5 秒后自动退出（最长 24 小时，超时后重新按 F8 或重启 PotPlayer 即可）。手动运行 `relay.cli browse-serve` 时不带 `--watch-process`，按空闲 300 秒退出。
+- 列表页服务的生命周期跟随 PotPlayer：PotPlayer 在就活着（无时长上限），PotPlayer 退出约 5 秒后自动退出。手动运行 `relay.cli browse-serve` 时不带 `--watch-process`，按空闲 300 秒退出。
+- 列表窗口的地址来自 PotPlayer 自己记住的 `CastListNavUrl`（F8 不会重新调用脚本），所以 `install-browser` 必须把它指到本地页；若服务恰好在 PotPlayer 运行期间被杀掉，重新按 F8 时页面会连不上，重启 PotPlayer 即可恢复。
 - 相关推荐依赖「最近播放过」：先用本页播放一个视频，再点「相关」。
 - 不读取 WebView2 里的 B 站 Cookie：登录态完全由 relay 的专用会话提供，页面只调用本地服务的 `/api/*`。

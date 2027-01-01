@@ -594,7 +594,8 @@ def serve_until_idle(server):
     """Serve requests until the idle timeout, max lifetime or watched process exit.
 
     While a watched process (PotPlayer) is alive, the idle timeout is ignored:
-    the panel may be closed for a long time between F8 presses.
+    the panel may be closed for a long time between F8 presses. A max_lifetime
+    of 0 or less means unlimited, so the watch alone decides the lifetime.
     """
     server.timeout = 0.5
     watch_state = [float("-inf")]
@@ -606,7 +607,7 @@ def serve_until_idle(server):
                 break
             if not watched and now - server.last_activity >= server.idle_timeout:
                 break
-            if now - server.started_at >= server.max_lifetime:
+            if server.max_lifetime > 0 and now - server.started_at >= server.max_lifetime:
                 break
             server.timeout = max(0.05, min(0.5, server.idle_timeout, server.max_lifetime))
             server.handle_request()

@@ -280,6 +280,23 @@ class BrowseServerTests(unittest.TestCase):
         finally:
             bs.WATCH_INTERVAL = old
 
+    def test_zero_max_lifetime_means_unlimited_while_watched(self):
+        import relay.browse_server as bs
+        server = make_server(0, service=self.service, idle_timeout=0.1, max_lifetime=0,
+                             watch_process="PotPlayerMini64.exe", watch=lambda name: True)
+        thread = threading.Thread(target=serve_until_idle, args=(server,), daemon=True)
+        old = bs.WATCH_INTERVAL
+        bs.WATCH_INTERVAL = 0.05
+        try:
+            thread.start()
+            time.sleep(0.5)
+            self.assertTrue(thread.is_alive())
+            server.watch = lambda name: False
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+        finally:
+            bs.WATCH_INTERVAL = old
+
     def test_watch_flag_reaches_server_for_other_process(self):
         import relay.browse_server as bs
         # A process that is certainly not running: the watcher must say False.

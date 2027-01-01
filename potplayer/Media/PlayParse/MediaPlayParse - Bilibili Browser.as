@@ -73,7 +73,10 @@ void WarmStartThread(any@ param) {
 }
 
 void OnInitialize() {
-	HostCreateThread(WarmStartThread);
+	// Wait briefly so the list window (restored at startup from
+	// Positions\CastListNavUrl) already finds the page service listening.
+	int tid = HostCreateThread(WarmStartThread);
+	HostWaitThread(tid, 2000);
 }
 
 string GetTitle() {
