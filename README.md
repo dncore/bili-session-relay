@@ -207,6 +207,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 - **接口变化**：B 站登录页、换票页或弹幕接口改版可能导致功能失效；项目会返回明确状态而不会伪造成功。升级代码后如协议入口位置改变，可重新运行 `install-handler`。
 - **责任边界**：上游插件负责 B 站解析、清晰度与播放；SVP4 Pro 负责插帧；本项目负责按需会话维护、协议入口、配置同步和本地弹幕/字幕转换。
 
+## 相关：PotPlayer 内置 B 站浏览（PoC）
+
+`potplayer/` 是一个独立的 PotPlayer 扩展 PoC：在 PotPlayer 的「直播/VOD 列表」（`F8`）里直接浏览 B 站首页并点击播放，不依赖本仓库的协议入口。详见 [potplayer/README.md](potplayer/README.md)。
+
 ## 测试与致谢
 
 仓库包含离线测试（86 项），覆盖续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕/字幕转换、本地 HTTP 服务及轻量扫码小窗逻辑：
