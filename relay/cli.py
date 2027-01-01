@@ -659,13 +659,24 @@ def _browse_play_flow(args, base, vault, engine, config):
         try:
             with instance_lock(base, timeout=args.lock_timeout):
                 with sync_playwright() as pw:
-                    return maintain(pw, base, engine, config, args.no_sync)
+                    code, status = maintain(pw, base, engine, config, args.no_sync)
         except LockTimeout:
             return 5, {"state": "busy"}
         except (BrowserError, BrowserUnavailable):
             return 4, {"state": "browser-unavailable"}
         except (CorruptStore, ValueError):
             return 5, {"state": "invalid-vault"}
+        if code == 0 and isinstance(status, dict) and status.get("sync") in {"updated", "unchanged"}:
+            # Same as the potplayer:// entry: make sure the local danmaku /
+            # subtitle helper is up before PotPlayer opens the video.
+            try:
+                extra = prepare_danmaku(base, config)
+            except Exception:
+                extra = {"danmaku": "unavailable"}
+            merged = dict(status)
+            merged.update(extra if isinstance(extra, dict) else {"danmaku": "started"})
+            return code, merged
+        return code, status
 
     def login():
         try:
@@ -695,7 +706,10 @@ def browse_serve_mode(args, base, config):
         print_safe({"state": "storage-unavailable"}, 5)
         return 5
     play, login = _browse_play_flow(args, base, vault, engine, config)
-    service = BrowseService(cookie=lambda: _browse_cookie(engine), play=play, login=login)
+    service = BrowseService(
+        cookie=lambda: _browse_cookie(engine), play=play, login=login,
+        icon_dir=Path(base) / "cache" / "icons", state_dir=Path(base) / "state",
+    )
     idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
     lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime
     port = BROWSE_DEFAULT_PORT if args.port is None else args.port

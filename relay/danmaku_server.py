@@ -260,13 +260,16 @@ class DanmakuHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
 
-    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic):
+    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic, state_path=None):
         self.service = service
         self.idle_timeout = float(idle_timeout)
         self.max_lifetime = float(max_lifetime)
         self.clock = clock
         self.started_at = clock()
         self.last_activity = self.started_at
+        # File written whenever PotPlayer asks for subtitles; other local
+        # helpers (the browse page) read it to confirm playback started.
+        self.state_path = Path(state_path) if state_path is not None else None
         super().__init__(address, DanmakuRequestHandler)
 
     def get_request(self):
@@ -300,6 +303,18 @@ class DanmakuRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._handle(head=False)
 
+    def _record_playback(self, cid):
+        path = getattr(self.server, "state_path", None)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            staged = path.with_name("%s.%d.tmp" % (path.name, threading.get_ident()))
+            staged.write_text(json.dumps({"cid": str(cid), "at": time.time()}), encoding="utf-8")
+            os.replace(staged, path)
+        except OSError:
+            pass
+
     def _handle(self, head):
         parsed = urlsplit(self.path)
         if parsed.path == "/health":
@@ -317,6 +332,7 @@ class DanmakuRequestHandler(BaseHTTPRequestHandler):
             values = query.get(name)
             return values[0] if values else ""
         try:
+            self._record_playback(first("cid") or first("url")[:64])
             subtitle_url = first("url")
             if subtitle_url:
                 body = self.server.service.subtitle_srt(subtitle_url)
@@ -345,11 +361,20 @@ class DanmakuRequestHandler(BaseHTTPRequestHandler):
             self._send(500, "internal-error", head=head)
 
 
-def make_server(port=DEFAULT_PORT, *, host=DEFAULT_HOST, base=None, service=None, idle_timeout=DEFAULT_IDLE_TIMEOUT, max_lifetime=DEFAULT_MAX_LIFETIME, clock=time.monotonic):
+PLAYBACK_STATE_NAME = "danmaku-playback.json"
+
+
+def playback_state_path(base):
+    return (Path(base) / "state" / PLAYBACK_STATE_NAME) if base is not None else None
+
+
+def make_server(port=DEFAULT_PORT, *, host=DEFAULT_HOST, base=None, service=None, idle_timeout=DEFAULT_IDLE_TIMEOUT, max_lifetime=DEFAULT_MAX_LIFETIME, clock=time.monotonic, state_path=None):
     if service is None:
         cache_dir = (Path(base) / "cache" / "danmaku") if base is not None else None
         service = DanmakuService(cache_dir=cache_dir)
-    return DanmakuHTTPServer((host, int(port)), service, idle_timeout=idle_timeout, max_lifetime=max_lifetime, clock=clock)
+    if state_path is None:
+        state_path = playback_state_path(base)
+    return DanmakuHTTPServer((host, int(port)), service, idle_timeout=idle_timeout, max_lifetime=max_lifetime, clock=clock, state_path=state_path)
 
 
 def serve_until_idle(server):

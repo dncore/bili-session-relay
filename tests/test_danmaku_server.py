@@ -92,6 +92,24 @@ class ServerTests(unittest.TestCase):
         self.assertIn("<i>", service.get_xml("999"))
         self.assertEqual(calls, ["https://api.bilibili.com/x/v1/dm/list.so?oid=999", "https://comment.bilibili.com/999.xml"])
 
+    def test_subtitle_request_records_playback_signal(self):
+        state_path = Path(self.tmp.name) / "state" / "danmaku-playback.json"
+        server = make_server(0, service=self.service, idle_timeout=5, max_lifetime=30, state_path=state_path)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            self.assertFalse(state_path.exists())
+            status, _headers, _body = get("http://127.0.0.1:%d/subtitle?cid=424242" % port)
+            self.assertEqual(status, 200)
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["cid"], "424242")
+            self.assertGreater(payload["at"], 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
     def test_idle_timeout_stops_transient_server(self):
         server = make_server(0, service=self.service, idle_timeout=0.25, max_lifetime=5)
         port = server.server_address[1]

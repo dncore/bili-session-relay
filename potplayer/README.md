@@ -41,8 +41,13 @@
 
 1. **预热**：PotPlayer 启动时 `OnInitialize()` 起一个后台线程探测本地页服务，未运行就用 `HostExecuteProgram` 执行 `pythonw tools/browse_ensure.py`（它启动 `browse-serve`，等 `/health` 就绪后退出）。`OnInitialize` 最多等该线程 2 秒，保证启动时恢复的列表窗口能立刻连上。服务带 `--watch-process PotPlayerMini64.exe`：**只要 PotPlayer 在，服务就保持存活**（没有时长上限，面板关着也不会被空闲回收）；PotPlayer 退出后约 5 秒内自动退出。
 2. **打开面板**：本机 PotPlayer 26.10.21 的「直播/VOD 列表」窗口（F8）打开时直接加载 `HKCU\...\PotPlayerMini64\Positions\CastListNavUrl` 里记住的地址（实测 F8 不会回调 `GetBroadcastListUrl()`，所以 `install-browser` 把这个值指向本地页）。`GetBroadcastListUrl()` 仍保留同样地址并在 `/health` 不通时调用 `browse_ensure.py`，作为其它入口的兜底。
-3. **列表页**（WebView2）：顶部标签「首页 / 动态 / 收藏 / 历史 / 相关」+ 搜索框 + 刷新；滚动到底自动加载下一页；收藏页先选收藏夹（chip）再列内容；历史带观看进度条；相关使用最近一次播放的 BV 号（存在 WebView2 的 localStorage）。
-4. **点击播放**：页面 `POST /api/play` → 本地服务调用与 `potplayer://` 协议入口相同的 `maintain()`（专用无头 Chrome 查 `cookie/info` → 续期 / 换票 → 写 `Bilibili_Config.json`）→ 返回 `ready` 后页面才发送 `chrome.webview.postMessage({type:'potPlayer.video-click', url})`，PotPlayer 打开视频。
+3. **列表页**（WebView2）：顶部是一排**纯图标**按钮（首页 / 动态 / 收藏 / 历史 / 相关，右侧是单列/双列切换与刷新），悬停有中文提示；搜索框 + 搜索图标；滚动到底自动加载下一页；收藏页先选收藏夹（chip）再列内容；历史带观看进度条；相关使用最近一次播放的 BV 号（存在 WebView2 的 localStorage）。
+   - **图标**：标签图标是内置的单色 SVG（`relay/browse_icons.py`，本地服务 `/icons/<name>.svg`，用 CSS mask 跟随选中态变色）；页头的小 B 站图标是 **bilibili.com 的 favicon**，首次请求时下载并缓存到 `%LOCALAPPDATA%\BiliSessionRelay\cache\icons\bili.ico`，之后一直用本地缓存（离线时回退到内置图形）。
+   - **单列 / 双列**：点布局按钮切换，选择记在 localStorage（`biliBrowseCols`），下次打开保持。
+   - **Home 键**：列表不在顶部时按 Home 回到顶部（浏览器默认行为）；**已经在顶部时再按 Home 刷新当前列表**（搜索框内按 Home 不触发）。
+4. **点击播放（含 pending 反馈）**：页面进入 pending —— 被点的卡片高亮并显示转圈遮罩，其余卡片变暗且暂时不可点（防抖），底部提示「正在检查会话并同步 Cookie…」。本地服务调用与 `potplayer://` 协议入口相同的 `maintain()`（专用无头 Chrome 查 `cookie/info` → 续期 / 换票 → 写 `Bilibili_Config.json`），并启动本地弹幕助手（`prepare_danmaku`），返回 `ready` 后页面才发送 `chrome.webview.postMessage({type:'potPlayer.video-click', url})`，卡片变为「已交给 PotPlayer，等待开始播放…」。
+   - **与播放器同步的确认**：PotPlayer 的 B 站解析插件一开始播放就会向本地弹幕服务请求字幕（`/subtitle?cid=…`），弹幕服务把这次请求记到 `%LOCALAPPDATA%\BiliSessionRelay\state\danmaku-playback.json`；页面每 0.3 秒查 `/api/play-status`，看到该时间晚于本次续期时间就认为**真的开始播放了** → 提示「PotPlayer 已开始播放」，卡片左上角出现「播放中」角标，其他卡片恢复可点。
+   - **回退**：如果弹幕没有启用（拿不到信号），或 12 秒内没有等到播放信号，提示「已交给 PotPlayer 播放（未确认）」并解除 pending。
 5. **会话失效**：`/api/play` 返回 login-required / expired / pending 时，页面提示「扫码登录」→ `POST /api/login` 走 relay 的二维码小窗 → 登录成功后自动重试播放。
 6. **不重启生效**：fork 的 `MediaPlayParse - Bilibili.as` 在每次解析前比较配置文件内容，变化时重读 `ConfigData`，所以新 Cookie 立即生效。
 
@@ -58,7 +63,12 @@
 | 滚动加载 | 列表页 10 → 40 张卡片（无 JS 报错） |
 | 生命周期 | PotPlayer 退出后约 5 秒，`browse-serve` 自动退出、47292 释放（`--max-lifetime 0 --watch-process PotPlayerMini64.exe`） |
 | F8 路径 | 面板隐藏启动后在 PotPlayer 运行中按 F8（隐藏桌面内注入）→ 窗口打开并加载本地页 → 点击卡片 → 出声（WASAPI state=1 peak≈0.3–0.77） |
-| 离线单测 | `node potplayer/test/bilibili_browser.test.mjs` 13 项通过；relay `unittest` 105 项通过 |
+| 图标工具栏 | 5 个标签按钮 textContent 为空（纯图标）；`/icons/home.svg` 200 `image/svg+xml`，`/icons/bili` 200 `image/x-icon`（B 站 favicon，4286 字节，缓存到本机） |
+| 单列 → 双列 | 点布局按钮后 `#list.grid2` 生效并写入 localStorage，刷新页面后仍为双列 |
+| Home 键 | 滚动到 210px 时按 Home → 回到顶部（不刷新，卡片数不变）；在顶部再按 Home → 提示「已刷新」，列表重置为 10 张 |
+| pending 反馈（真实 PotPlayer） | 点卡片 +0.29s「正在检查会话并同步 Cookie…」→ +3.11s「已交给 PotPlayer，等待开始播放…」→ +3.87s「PotPlayer 已开始播放」，卡片变为 `card playing`，`/api/play-status` 返回 `playing:true` |
+| 播放确认信号 | 播放时弹幕服务收到 `/subtitle` 并写出 `state\danmaku-playback.json`；未播放时 `/api/play-status` 为 `playing:false, pending:true` |
+| 离线单测 | `node potplayer/test/bilibili_browser.test.mjs` 13 项通过；relay `unittest` 114 项通过 |
 
 ## 已知限制
 

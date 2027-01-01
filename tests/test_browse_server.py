@@ -99,6 +99,8 @@ class FakeApi:
 
 class BrowseServerTests(unittest.TestCase):
     def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
         self.api = FakeApi()
         self.played = []
         self.logins = []
@@ -124,6 +126,7 @@ class BrowseServerTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(3)
+        self.tmp.cleanup()
 
     def test_health_page_and_ping(self):
         status, headers, body = get(self.base + "/health")
@@ -249,6 +252,59 @@ class BrowseServerTests(unittest.TestCase):
     def test_host_header_guard(self):
         status, _headers, _body = get(self.base + "/api/ping", headers={"Host": "evil.example"})
         self.assertEqual(status, 403)
+
+    def test_icons_endpoint_serves_glyphs_and_brand(self):
+        status, headers, body = get(self.base + "/icons/home.svg")
+        self.assertEqual(status, 200)
+        self.assertIn("image/svg+xml", headers.get("Content-Type", ""))
+        self.assertTrue(body.startswith(b"<svg"))
+        status, _headers, _body = get(self.base + "/icons/home")
+        self.assertEqual(status, 200)
+        status, _headers, _body = get(self.base + "/icons/nope")
+        self.assertEqual(status, 404)
+        # Brand icon: an image comes back (Bilibili favicon when the network
+        # is reachable, built-in fallback glyph otherwise).
+        status, headers, body = get(self.base + "/icons/bili")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers.get("Content-Type", "").startswith("image/"))
+        self.assertGreater(len(body), 16)
+
+    def test_icons_endpoint_uses_cached_bilibili_favicon(self):
+        import relay.browse_icons as icons
+        icon_dir = Path(self.tmp.name) / "icons"
+        icon_dir.mkdir()
+        (icon_dir / "bili.ico").write_bytes(b"\x00\x00\x01\x00" + b"\x00" * 32)
+        self.service.icon_dir = icon_dir
+        status, headers, body = get(self.base + "/icons/bili")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "image/x-icon")
+        self.assertTrue(body.startswith(b"\x00\x00\x01\x00"))
+
+    def test_play_status_reports_when_potplayer_asks_for_subtitles(self):
+        import relay.browse_server as bs
+        state_dir = Path(self.tmp.name) / "state"
+        self.service.state_dir = state_dir
+        status, payload = get_json(self.base + "/api/play-status")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["playing"])
+        status, payload = post_json(self.base + "/api/play", {"url": "https://www.bilibili.com/video/BV1Fake00001"})
+        self.assertTrue(payload["ok"])
+        status, payload = get_json(self.base + "/api/play-status")
+        self.assertFalse(payload["playing"])
+        self.assertTrue(payload["pending"])
+        # PotPlayer's Bilibili parser requests the subtitle file from the
+        # local danmaku helper as soon as playback starts.
+        state_dir.mkdir()
+        (state_dir / bs.PLAYBACK_STATE_NAME).write_text(json.dumps({"cid": "1", "at": time.time()}), encoding="utf-8")
+        status, payload = get_json(self.base + "/api/play-status")
+        self.assertTrue(payload["playing"])
+        self.assertFalse(payload["pending"])
+
+    def test_play_response_carries_danmaku_state(self):
+        self.service.play = lambda url: (0, {"state": "ready", "sync": "updated", "danmaku": "started"})
+        status, payload = post_json(self.base + "/api/play", {"url": "https://www.bilibili.com/video/BV1Fake00001"})
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["danmaku"], "started")
 
     def test_watched_process_gone_stops_server_immediately(self):
         server = make_server(0, service=self.service, idle_timeout=600, max_lifetime=600,

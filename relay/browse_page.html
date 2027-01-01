@@ -10,24 +10,50 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body { background: #17181a; color: #e6e7e9; font: 13px/1.45 "Microsoft YaHei UI", "Segoe UI", sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; background: #1d1f22; border-bottom: 1px solid #2a2d31; padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
+  header { position: sticky; top: 0; z-index: 5; background: #1d1f22; border-bottom: 1px solid #2a2d31; padding: 6px 8px 6px; display: flex; flex-direction: column; gap: 6px; }
   .row { display: flex; gap: 6px; align-items: center; }
   button { background: #26292d; color: #cfd1d4; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
   button:hover { background: #31353a; }
-  button.tab.on { background: #fb7299; color: #fff; }
+  .icon { display: inline-block; width: 18px; height: 18px; background-color: currentColor; flex: none;
+          -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+  .tab { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; }
+  .tab.on { background: #fb7299; color: #fff; }
+  .tab:hover { background: #31353a; color: #e6e7e9; }
+  .tab.on:hover { background: #fb7299; color: #fff; }
+  .tool { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; }
+  .tool:hover { color: #fff; }
+  #tools .spacer { flex: 1; }
+  .brand { width: 18px; height: 18px; flex: none; border-radius: 4px; object-fit: contain; }
   input[type=search] { flex: 1; min-width: 0; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 4px 8px; font: inherit; }
   #me { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   main { padding: 6px 6px 28px; }
-  .card { display: flex; gap: 8px; padding: 5px 6px; border-radius: 8px; cursor: pointer; }
+  main.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; align-items: start; }
+  .card { display: flex; gap: 8px; padding: 5px 6px; border-radius: 8px; cursor: pointer; position: relative; }
   .card:hover { background: #212428; }
+  .card.pending { background: #212428; outline: 1px solid #fb7299; }
+  .card.playing { outline: 1px solid rgba(251, 114, 153, .55); }
+  body.busy .card { cursor: default; }
+  body.busy .card:not(.pending) { opacity: .55; }
   .thumb { position: relative; flex: 0 0 128px; height: 72px; border-radius: 5px; overflow: hidden; background: #2a2d31; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.72); color: #fff; border-radius: 3px; padding: 0 4px; font-size: 11px; }
   .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #fb7299; }
+  .badge { position: absolute; left: 4px; top: 4px; background: #fb7299; color: #fff; border-radius: 3px; padding: 0 4px; font-size: 10px; display: none; }
+  .card.playing .badge, .card.handed .badge { display: block; }
+  .mask { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 4px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 11px; text-align: center; padding: 2px; }
+  .card.pending .mask, .card.handed .mask { display: flex; }
+  .card.playing .mask { display: none; }
+  .spin { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fb7299; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .sub { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note { text-align: center; color: #8f9399; padding: 14px 8px; }
+  main.grid2 .note { grid-column: 1 / -1; }
+  main.grid2 .card { flex-direction: column; gap: 5px; padding: 4px 4px 6px; }
+  main.grid2 .thumb { flex: none; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  main.grid2 .title { font-size: 12px; line-height: 1.35; }
+  main.grid2 .sub { font-size: 11px; }
   .chips { flex-wrap: wrap; }
   .chip { background: #26292d; border-radius: 12px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
   .chip.on { background: #fb7299; color: #fff; }
@@ -38,19 +64,24 @@
 <body>
 <header>
   <div class="row" id="tabs">
-    <button class="tab on" data-kind="home">首页</button>
-    <button class="tab" data-kind="dynamic">动态</button>
-    <button class="tab" data-kind="favorites">收藏</button>
-    <button class="tab" data-kind="history">历史</button>
-    <button class="tab" data-kind="related">相关</button>
-    <button id="refresh" title="刷新当前列表">刷新</button>
+    <button class="tab on" data-kind="home" title="首页" aria-label="首页"></button>
+    <button class="tab" data-kind="dynamic" title="动态" aria-label="动态"></button>
+    <button class="tab" data-kind="favorites" title="收藏" aria-label="收藏"></button>
+    <button class="tab" data-kind="history" title="历史" aria-label="历史"></button>
+    <button class="tab" data-kind="related" title="相关" aria-label="相关"></button>
   </div>
-  <div class="row chips" id="favRow" hidden></div>
   <form class="row" id="searchForm">
     <input type="search" id="q" placeholder="搜索视频">
-    <button type="submit">搜索</button>
+    <button type="submit" class="tool" id="searchBtn" title="搜索" aria-label="搜索"></button>
   </form>
-  <div id="me"></div>
+  <div class="row" id="tools">
+    <img class="brand" src="/icons/bili" alt="">
+    <span id="me"></span>
+    <span class="spacer"></span>
+    <button type="button" class="tool" id="layout" title="切换单列/双列"></button>
+    <button type="button" class="tool" id="refresh" title="刷新当前列表（已在顶部时再按 Home 也可刷新）"></button>
+  </div>
+  <div class="row chips" id="favRow" hidden></div>
 </header>
 <main id="list"></main>
 <div id="toast"></div>
@@ -65,9 +96,31 @@
   var qInput = document.getElementById("q");
   var toastEl = document.getElementById("toast");
   var meEl = document.getElementById("me");
+  var layoutBtn = document.getElementById("layout");
+  var refreshBtn = document.getElementById("refresh");
 
-  var state = { kind: "home", cursor: "", q: "", folder: "", bvid: "", loading: false, done: true, seq: 0 };
+  var state = {
+    kind: "home", cursor: "", q: "", folder: "", bvid: "", loading: false, done: true,
+    seq: 0, cols: 1, busy: false, playToken: 0, playingBvid: "", cards: {}
+  };
   var folders = [];
+
+  function setIcon(el, name) {
+    el.style.setProperty("--icon", "url(/icons/" + name + ".svg)");
+  }
+  function makeIcon(name) {
+    var i = document.createElement("i");
+    i.className = "icon";
+    setIcon(i, name);
+    return i;
+  }
+  function initChrome() {
+    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) {
+      b.appendChild(makeIcon(b.getAttribute("data-kind")));
+    });
+    document.getElementById("searchBtn").appendChild(makeIcon("search"));
+    setIcon(refreshBtn.appendChild(makeIcon("refresh")), "refresh");
+  }
 
   function toast(text, ms) {
     toastEl.textContent = text;
@@ -102,6 +155,7 @@
   function card(item) {
     var node = document.createElement("div");
     node.className = "card";
+    node.setAttribute("data-bvid", item.bvid);
     var thumb = document.createElement("div");
     thumb.className = "thumb";
     if (item.cover) {
@@ -123,6 +177,16 @@
       bar.style.width = Math.min(100, Math.round(item.progress / item.duration * 100)) + "%";
       thumb.appendChild(bar);
     }
+    var badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = "播放中";
+    thumb.appendChild(badge);
+    var mask = document.createElement("div");
+    mask.className = "mask";
+    var spin = document.createElement("div");
+    spin.className = "spin";
+    mask.appendChild(spin);
+    thumb.appendChild(mask);
     var info = document.createElement("div");
     info.className = "info";
     var title = document.createElement("div");
@@ -135,7 +199,8 @@
     info.appendChild(sub);
     node.appendChild(thumb);
     node.appendChild(info);
-    node.addEventListener("click", function () { playItem(item); });
+    node.addEventListener("click", function () { playItem(item, node); });
+    state.cards[item.bvid] = node;
     return node;
   }
 
@@ -152,6 +217,7 @@
       state.cursor = "";
       state.done = false;
       state.loading = false;
+      state.cards = {};
       listEl.textContent = "";
     }
     if (state.loading || state.done) return;
@@ -190,7 +256,44 @@
     }).catch(function () { meEl.textContent = ""; });
   }
 
-  function showLoginPrompt(item) {
+  function clearPlayMarks() {
+    Object.keys(state.cards).forEach(function (bvid) {
+      state.cards[bvid].classList.remove("pending", "handed", "playing");
+    });
+  }
+
+  function settlePlay(bvid, klass, toastText, toastMs) {
+    var node = state.cards[bvid];
+    if (node) node.classList.remove("pending", "handed");
+    if (node && klass) node.classList.add(klass);
+    state.busy = false;
+    document.body.classList.remove("busy");
+    if (toastText !== undefined) toast(toastText, toastMs);
+  }
+
+  function waitForPlayback(bvid, token) {
+    var tries = 0;
+    function tick() {
+      if (token !== state.playToken) return;
+      tries += 1;
+      fetchJson("/api/play-status").then(function (data) {
+        if (token !== state.playToken) return;
+        if (data && data.playing) {
+          state.playingBvid = bvid;
+          settlePlay(bvid, "playing", "PotPlayer 已开始播放", 1800);
+          return;
+        }
+        next();
+      }).catch(next);
+    }
+    function next() {
+      if (tries < 40) setTimeout(tick, 300);
+      else settlePlay(bvid, "", "已交给 PotPlayer 播放（未确认）", 2500);
+    }
+    setTimeout(tick, 250);
+  }
+
+  function showLoginPrompt(item, node) {
     toastEl.textContent = "B 站会话已失效，需要重新登录。";
     var btn = document.createElement("button");
     btn.textContent = "扫码登录";
@@ -200,22 +303,30 @@
       fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
         .then(function (r) { return r.json(); })
         .then(function (res) {
-          if (res.ok) { refreshSession(); toast("登录成功，继续播放…", 1200); playItem(item); }
-          else toast("登录未完成：" + (res.state || "error"), 3000);
+          if (res.ok) { refreshSession(); toast("登录成功，继续播放…", 1200); playItem(item, node); }
+          else { settlePlay(item.bvid, "", "登录未完成：" + (res.state || "error"), 3000); }
         })
-        .catch(function () { toast("登录请求失败", 3000); });
+        .catch(function () { settlePlay(item.bvid, "", "登录请求失败", 3000); });
     });
     toastEl.appendChild(btn);
     toastEl.style.display = "block";
     clearTimeout(toast._timer);
   }
 
-  function playItem(item) {
+  function playItem(item, node) {
+    if (state.busy) return;
+    state.busy = true;
+    state.playToken += 1;
+    var token = state.playToken;
+    document.body.classList.add("busy");
+    clearPlayMarks();
+    if (node) node.classList.add("pending");
     toast("正在检查会话并同步 Cookie…", 0);
     fetch("/api/play", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: item.url })
     }).then(function (r) { return r.json(); }).then(function (data) {
+      if (token !== state.playToken) return;
       if (data.ok && data.state === "ready") {
         setLastBvid(item.bvid);
         if (window.chrome && window.chrome.webview) {
@@ -223,15 +334,30 @@
         } else {
           window.open(item.url, "_blank");
         }
-        toast("已交给 PotPlayer 播放", 2000);
+        if (node) { node.classList.remove("pending"); node.classList.add("handed"); }
+        toast("已交给 PotPlayer，等待开始播放…", 0);
         refreshSession();
+        var dm = data.danmaku;
+        if (dm === "started" || dm === "running" || dm === "external") {
+          waitForPlayback(item.bvid, token);
+        } else {
+          setTimeout(function () {
+            if (token === state.playToken) settlePlay(item.bvid, "", "已交给 PotPlayer 播放", 2200);
+          }, 1500);
+        }
       } else if (data.state === "login-required" || data.state === "expired" ||
                  data.state === "authorization-revoked" || data.state === "pending") {
-        showLoginPrompt(item);
+        state.busy = false;
+        document.body.classList.remove("busy");
+        if (node) node.classList.remove("pending");
+        showLoginPrompt(item, node);
       } else {
-        toast("未能续期：" + (data.state || "error"), 4000);
+        settlePlay(item.bvid, "", "未能续期：" + (data.state || "error"), 4000);
       }
-    }).catch(function () { toast("本地服务无响应", 4000); });
+    }).catch(function () {
+      if (token !== state.playToken) return;
+      settlePlay(item.bvid, "", "本地服务无响应", 4000);
+    });
   }
 
   function loadFolders() {
@@ -257,6 +383,26 @@
     }).catch(function () { toast("本地服务无响应", 3000); });
   }
 
+  function refreshCurrent() {
+    refreshSession();
+    if (state.kind === "favorites" && !folders.length) { loadFolders(); return; }
+    load(true);
+  }
+
+  function applyLayout() {
+    listEl.classList.toggle("grid2", state.cols === 2);
+    layoutBtn.textContent = "";
+    layoutBtn.appendChild(makeIcon(state.cols === 2 ? "single" : "grid"));
+    layoutBtn.title = state.cols === 2 ? "切换到单列" : "切换到双列";
+    try { localStorage.setItem("biliBrowseCols", String(state.cols)); } catch (e) {}
+  }
+
+  try {
+    state.cols = localStorage.getItem("biliBrowseCols") === "2" ? 2 : 1;
+  } catch (e) { state.cols = 1; }
+  initChrome();
+  applyLayout();
+
   tabsEl.addEventListener("click", function (event) {
     var button = event.target.closest("button[data-kind]");
     if (!button) return;
@@ -270,9 +416,11 @@
     load(true);
   });
 
-  document.getElementById("refresh").addEventListener("click", function () {
-    refreshSession();
-    load(true);
+  refreshBtn.addEventListener("click", function () { refreshCurrent(); });
+
+  layoutBtn.addEventListener("click", function () {
+    state.cols = state.cols === 2 ? 1 : 2;
+    applyLayout();
   });
 
   searchForm.addEventListener("submit", function (event) {
@@ -287,6 +435,19 @@
 
   window.addEventListener("scroll", function () {
     if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 320) load(false);
+  });
+
+  // Home: first press scrolls back to top (browser default); when already at
+  // the top, another press refreshes the current list.
+  window.addEventListener("keydown", function (event) {
+    if (event.key !== "Home" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    var tag = event.target && event.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (window.scrollY <= 2) {
+      event.preventDefault();
+      refreshCurrent();
+      toast("已刷新", 900);
+    }
   });
 
   refreshSession();

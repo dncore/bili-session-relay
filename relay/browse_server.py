@@ -26,7 +26,10 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from . import browse_icons
+
 SERVICE_NAME = "bili-session-relay-browse"
+PLAYBACK_STATE_NAME = "danmaku-playback.json"
 SERVICE_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47292
@@ -154,13 +157,19 @@ def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta
 class BrowseService:
     """Normalises Bilibili web APIs for the local page and relays play requests."""
 
-    def __init__(self, *, cookie, play=None, login=None, fetch=None, page_path=None):
+    def __init__(self, *, cookie, play=None, login=None, fetch=None, page_path=None,
+                 icon_dir=None, state_dir=None, clock=time.time):
         self.cookie = cookie if callable(cookie) else (lambda: str(cookie or ""))
         self.play = play
         self.login = login
         self.fetch = fetch or _fetch_json
         self.page_path = Path(page_path) if page_path is not None else _PAGE
+        self.icon_dir = Path(icon_dir) if icon_dir is not None else None
+        self.state_dir = Path(state_dir) if state_dir is not None else None
+        self.clock = clock
         self._play_lock = threading.Lock()
+        self._ready_at = None
+        self._ready_url = ""
 
     # ----- Bilibili reads -------------------------------------------------
     def _call(self, path):
@@ -407,10 +416,55 @@ class BrowseService:
         with self._play_lock:
             code, status = self.play(url)
         status = status if isinstance(status, dict) else {}
-        return {
-            "ok": code == 0,
-            "state": status.get("state") or ("ready" if code == 0 else "error"),
+        ok = code == 0
+        if ok:
+            self._ready_at = self.clock()
+            self._ready_url = url
+        result = {
+            "ok": ok,
+            "state": status.get("state") or ("ready" if ok else "error"),
             "sync": status.get("sync"),
+        }
+        if "danmaku" in status:
+            result["danmaku"] = status.get("danmaku")
+        return result
+
+    # ----- playback confirmation -----------------------------------------
+    def playback_signal(self):
+        """Epoch seconds of the last subtitle request from PotPlayer, or None.
+
+        PotPlayer's Bilibili parser requests the danmaku/subtitle file from the
+        local danmaku service as soon as it starts a video, so that request is
+        the signal that playback actually began.
+        """
+        if self.state_dir is None:
+            return None
+        path = self.state_dir / PLAYBACK_STATE_NAME
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        try:
+            payload = json.loads(raw)
+            value = float(payload.get("at"))
+        except (ValueError, TypeError, AttributeError):
+            return None
+        return value if value > 0 else None
+
+    def play_status(self):
+        """Report whether the most recent ready play request has been picked up."""
+        ready = self._ready_at
+        if ready is None:
+            return {"ok": True, "playing": False, "pending": False, "elapsed": None}
+        now = self.clock()
+        elapsed = max(0.0, now - ready)
+        signal = self.playback_signal()
+        playing = signal is not None and signal >= ready - 1.0 and elapsed <= 120.0
+        return {
+            "ok": True,
+            "playing": playing,
+            "pending": not playing,
+            "elapsed": round(elapsed, 3),
         }
 
     def login_now(self):
@@ -450,13 +504,13 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
-    def _send(self, code, body=b"", content_type="application/json; charset=utf-8", head=False):
+    def _send(self, code, body=b"", content_type="application/json; charset=utf-8", head=False, cache=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache or "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if not head:
@@ -497,6 +551,25 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/ping":
             self._json(200, {"ok": True}, head)
+            return
+        if parsed.path == "/api/play-status":
+            try:
+                self._json(200, self.server.service.play_status(), head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
+        if parsed.path.startswith("/icons/"):
+            raw_name = parsed.path[len("/icons/"):]
+            name = raw_name[:-4] if raw_name.endswith(".svg") else raw_name
+            if name == browse_icons.BRAND_NAME:
+                raw, ctype = browse_icons.brand_icon(self.server.service.icon_dir)
+                self._send(200, raw, ctype, head, cache="max-age=86400")
+                return
+            svg = browse_icons.glyph(name)
+            if svg is not None:
+                self._send(200, svg, "image/svg+xml", head, cache="max-age=3600")
+                return
+            self._json(404, {"ok": False, "state": "not-found"}, head)
             return
         if parsed.path == "/api/session":
             try:

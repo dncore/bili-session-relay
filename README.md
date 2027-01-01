@@ -219,7 +219,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 
 - 把 `potplayer/` 下的 AngelScript 扩展复制到 PotPlayer 的 `Extension\Media\PlayParse`，并写一份本机专用的 `Bilibili Browser.json`（本地页地址 + 启动命令）。
 - 列表页由本仓库的临时本地服务提供（`127.0.0.1:47292`）。PotPlayer 启动时扩展在后台预热该服务（`--watch-process PotPlayerMini64.exe`：PotPlayer 在就存活、无时长上限，PotPlayer 退出约 5 秒后自动退出）。
-- 点击列表里的卡片 → 页面调用 `POST /api/play` → 执行与 `potplayer://` 完全相同的**按需续期 + 写 `Bilibili_Config.json`** → 成功后才让 PotPlayer 播放。会话失效时页面提示「扫码登录」，扫完自动继续播放。
+- 点击列表里的卡片 → 页面调用 `POST /api/play`（卡片转圈 pending，其他卡片变暗防抖）→ 执行与 `potplayer://` 完全相同的**按需续期 + 写 `Bilibili_Config.json`** → 成功后才让 PotPlayer 播放；之后页面轮询 `/api/play-status`，等到 PotPlayer 请求弹幕字幕（= 真的开始播放）才显示「PotPlayer 已开始播放」。会话失效时页面提示「扫码登录」，扫完自动继续播放。
+- 界面：顶部为纯图标标签（内置 SVG 图标 + 缓存到本机的 B 站 favicon），可切换单列/双列（记在 localStorage），Home 键回顶部、已在顶部再按 Home 刷新。
 - 不改上游解析器逻辑；fork 的解析插件在每次解析前会比较配置文件内容，变化时重读，所以续期后的 Cookie **无需重启 PotPlayer** 即生效。
 - 卸载：`relay.cli uninstall-browser`（恢复扩展列表与列表窗口地址）。
 
@@ -227,7 +228,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 
 ## 测试与致谢
 
-仓库包含离线测试（105 项），覆盖续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕/字幕转换、本地 HTTP 服务、本地列表页服务（含续期后播放接口）、B 站列表页扩展安装/卸载及轻量扫码小窗逻辑：
+仓库包含离线测试（114 项），覆盖续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕/字幕转换、本地 HTTP 服务、本地列表页服务（含续期后播放接口）、B 站列表页扩展安装/卸载及轻量扫码小窗逻辑：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -q
