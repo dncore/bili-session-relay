@@ -52,6 +52,7 @@ from .potplayer import (
 )
 from .protocol import cookie_value, needs_rotation, uid
 from .qr_login import HeadlessQrLogin, LOGIN_URL, QrLoginWindow, QrUiUnavailable, REQUIRED_COOKIES, TOKEN_SCRIPT
+from .potplayer_browser import install_browser, uninstall_browser
 from .state import Engine, StateError
 from .vault import CorruptStore, Vault
 
@@ -614,12 +615,19 @@ def setup_mode(args, base, config):
                     url = danmaku_server_url(DANMAKU_DEFAULT_PORT if args.port is None else args.port)
                     sync = sync_danmaku_config(config, url, enable=True, backup_dir=Path(base) / "backups")
                     code, status = 0, {"state": "danmaku-installed", "server": url, "sync": sync}
-            else:  # uninstall-danmaku
+            elif args.mode == "uninstall-danmaku":
                 if config is None:
                     code, status = 5, {"state": "config-not-found"}
                 else:
                     sync = restore_danmaku_config(config, backup_dir=Path(base) / "backups")
                     code, status = 0, {"state": "danmaku-uninstalled", "sync": sync}
+            elif args.mode == "install-browser":
+                if config is None:
+                    code, status = 5, {"state": "config-not-found"}
+                else:
+                    code, status = 0, install_browser(base, config, port=args.browse_port)
+            elif args.mode == "uninstall-browser":
+                code, status = 0, uninstall_browser(base)
     except LockTimeout:
         code, status = 5, {"state": "busy"}
     except (OSError, ValueError, RuntimeError) as exc:
@@ -733,6 +741,8 @@ def build_parser():
             "uninstall-handler",
             "install-danmaku",
             "uninstall-danmaku",
+            "install-browser",
+            "uninstall-browser",
             "danmaku-serve",
             "browse-serve",
         ],
@@ -747,6 +757,7 @@ def build_parser():
     parser.add_argument("--notify", action="store_true", help="show native dialogs for protocol failures/login")
     parser.add_argument("--lock-timeout", type=float, default=45.0)
     parser.add_argument("--port", type=int, default=None, help="loopback port (default: 47291 danmaku, 47292 browse)")
+    parser.add_argument("--browse-port", type=int, default=47292, help="loopback port of the local browse page")
     parser.add_argument("--idle-timeout", type=float, default=None)
     parser.add_argument("--max-lifetime", type=float, default=None)
     return parser
@@ -767,7 +778,7 @@ def main(argv=None):
     config = args.config.expanduser().resolve() if args.config else default_config()
     if args.mode == "open-url":
         return open_url_mode(args, base, config)
-    if args.mode in {"install-handler", "uninstall-handler", "install-danmaku", "uninstall-danmaku"}:
+    if args.mode in {"install-handler", "uninstall-handler", "install-danmaku", "uninstall-danmaku", "install-browser", "uninstall-browser"}:
         return setup_mode(args, base, config)
     if args.mode == "danmaku-serve":
         return danmaku_serve_mode(args, base)

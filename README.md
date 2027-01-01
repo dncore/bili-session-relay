@@ -142,7 +142,9 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | `relay.cli export` | 只重新导出已确认的 Cookie 到配置 |
 | `relay.cli install-handler` / `uninstall-handler` | 安装/恢复用户级 `potplayer://` 协议入口 |
 | `relay.cli install-danmaku` / `uninstall-danmaku` | 启用/恢复本地弹幕配置（不改 Cookie） |
+| `relay.cli install-browser` / `uninstall-browser` | 安装/卸载 PotPlayer 内置 B 站列表页（见下文） |
 | `relay.cli danmaku-serve` | 手动启动本地弹幕服务（直接按 `Ctrl+U` 播放时用；空闲自动退出） |
+| `relay.cli browse-serve` | 手动启动本地列表页服务（默认 `http://127.0.0.1:47292/`；空闲自动退出） |
 
 常用参数：`--config <Bilibili_Config.json 路径>`、`--base <隔离数据目录>`、`--no-sync`、`--port <弹幕端口>`。`maintain` / `export` / `danmaku-serve` 仅用于诊断或手动场景，**不需要设置为计划任务**。
 
@@ -207,13 +209,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 - **接口变化**：B 站登录页、换票页或弹幕接口改版可能导致功能失效；项目会返回明确状态而不会伪造成功。升级代码后如协议入口位置改变，可重新运行 `install-handler`。
 - **责任边界**：上游插件负责 B 站解析、清晰度与播放；SVP4 Pro 负责插帧；本项目负责按需会话维护、协议入口、配置同步和本地弹幕/字幕转换。
 
-## 相关：PotPlayer 内置 B 站浏览（PoC）
+## PotPlayer 内置 B 站列表页（install-browser）
 
-`potplayer/` 是一个独立的 PotPlayer 扩展 PoC：在 PotPlayer 的「直播/VOD 列表」（`F8`）里直接浏览 B 站首页并点击播放，不依赖本仓库的协议入口。详见 [potplayer/README.md](potplayer/README.md)。
+除了浏览器里点 `potplayer://` 按钮，还可以在 PotPlayer 的「直播/VOD 列表」窗口（**F8**）里直接逛 B 站：首页 / 动态 / 收藏 / 历史 / 相关 / 搜索，滚动到底自动加载下一页。
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli install-browser
+```
+
+- 把 `potplayer/` 下的 AngelScript 扩展复制到 PotPlayer 的 `Extension\Media\PlayParse`，并写一份本机专用的 `Bilibili Browser.json`（本地页地址 + 启动命令）。
+- 列表页由本仓库的临时本地服务提供（`127.0.0.1:47292`，空闲 300 秒自动退出）。PotPlayer 启动时扩展在后台预热该服务；按 F8 打开面板时脚本会再确认一次服务是否在线。
+- 点击列表里的卡片 → 页面调用 `POST /api/play` → 执行与 `potplayer://` 完全相同的**按需续期 + 写 `Bilibili_Config.json`** → 成功后才让 PotPlayer 播放。会话失效时页面提示「扫码登录」，扫完自动继续播放。
+- 不改上游解析器逻辑；fork 的解析插件在每次解析前会比较配置文件内容，变化时重读，所以续期后的 Cookie **无需重启 PotPlayer** 即生效。
+- 卸载：`relay.cli uninstall-browser`（恢复扩展列表与列表窗口地址）。
+
+详见 [potplayer/README.md](potplayer/README.md)。
 
 ## 测试与致谢
 
-仓库包含离线测试（86 项），覆盖续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕/字幕转换、本地 HTTP 服务及轻量扫码小窗逻辑：
+仓库包含离线测试（101 项），覆盖续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕/字幕转换、本地 HTTP 服务、本地列表页服务（含续期后播放接口）、B 站列表页扩展安装/卸载及轻量扫码小窗逻辑：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -q
