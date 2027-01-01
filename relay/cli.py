@@ -18,6 +18,7 @@ import sys
 import time
 
 from .browser_api import BrowserProtocol, HOME
+from .browse_window import make_keeper as make_geometry_keeper
 from .browse_server import (
     BrowseService,
     DEFAULT_IDLE_TIMEOUT as BROWSE_DEFAULT_IDLE_TIMEOUT,
@@ -713,9 +714,10 @@ def browse_serve_mode(args, base, config):
     idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
     lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime
     port = BROWSE_DEFAULT_PORT if args.port is None else args.port
+    keeper = make_geometry_keeper(Path(base) / "state") if args.watch_process else None
     try:
         server = make_browse_server(port, service=service, idle_timeout=idle, max_lifetime=lifetime,
-                                    watch_process=args.watch_process)
+                                    watch_process=args.watch_process, keeper=keeper)
     except (OSError, RuntimeError, ValueError):
         print_safe({"state": "storage-unavailable"}, 5)
         return 5

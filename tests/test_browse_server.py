@@ -89,6 +89,12 @@ class FakeApi:
                 {"bvid": "BV1Fake00001", "title": "r1", "pic": "http://i0.hdslb.com/f.jpg",
                  "duration": 33, "owner": {"name": "upr", "mid": 1}, "stat": {"view": 9}},
             ]}
+        if "/x/player/pagelist" in url:
+            if "BV1Fake00001" in url:
+                return {"code": 0, "data": [{"dimension": {"width": 1920, "height": 1080, "rotate": 0}}]}
+            if "BV1Fake00002" in url:
+                return {"code": 0, "data": [{"dimension": {"width": 1080, "height": 1920, "rotate": 0}}]}
+            return {"code": 0, "data": [{}]}
         if "/x/web-interface/search/type" in url:
             return {"code": 0, "data": {"numPages": 3, "result": [
                 {"bvid": "BV1Fake00001", "title": '<em class="keyword">test</em> video',
@@ -305,6 +311,32 @@ class BrowseServerTests(unittest.TestCase):
         status, payload = post_json(self.base + "/api/play", {"url": "https://www.bilibili.com/video/BV1Fake00001"})
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["danmaku"], "started")
+
+    def test_vertical_flag_is_resolved_on_demand(self):
+        # Without the vertical parameter the feed never asks for dimensions.
+        status, payload = get_json(self.base + "/api/feed?kind=home")
+        self.assertTrue(all(item["vertical"] is None for item in payload["items"]))
+        self.assertFalse(any("pagelist" in url for url, _cookie in self.api.calls))
+        # With vertical=1 every item gets a True/False answer.
+        status, payload = get_json(self.base + "/api/feed?kind=home&vertical=1")
+        self.assertEqual(status, 200)
+        flags = {item["bvid"]: item["vertical"] for item in payload["items"]}
+        self.assertIs(flags["BV1Fake00001"], False)
+        self.assertIs(flags["BV1Fake00002"], True)
+        calls = [url for url, _cookie in self.api.calls if "pagelist" in url]
+        self.assertEqual(len(calls), 2)
+        # Second time the on-disk cache answers without another lookup.
+        status, payload = get_json(self.base + "/api/feed?kind=home&vertical=1")
+        self.assertEqual(len([u for u, _ in self.api.calls if "pagelist" in u]), 2)
+        self.assertIs({i["bvid"]: i["vertical"] for i in payload["items"]}["BV1Fake00002"], True)
+
+    def test_vertical_helper_reads_dimension_objects(self):
+        from relay.browse_server import _is_vertical
+        self.assertIs(_is_vertical({"width": 1080, "height": 1920}), True)
+        self.assertIs(_is_vertical({"width": 1920, "height": 1080}), False)
+        self.assertIsNone(_is_vertical(None))
+        self.assertIsNone(_is_vertical({"width": 0, "height": 0}))
+        self.assertIsNone(_is_vertical({"width": "x", "height": 2}))
 
     def test_watched_process_gone_stops_server_immediately(self):
         server = make_server(0, service=self.service, idle_timeout=600, max_lifetime=600,

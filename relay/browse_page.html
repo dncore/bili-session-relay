@@ -20,8 +20,11 @@
   .tab.on { background: #fb7299; color: #fff; }
   .tab:hover { background: #31353a; color: #e6e7e9; }
   .tab.on:hover { background: #fb7299; color: #fff; }
-  .tool { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; }
+  .tool { padding: 5px 8px; display: inline-flex; align-items: center; justify-content: center; color: #a9adb3; position: relative; }
   .tool:hover { color: #fff; }
+  .tool.on { color: #fb7299; }
+  .tool .dot { position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #fb7299; display: none; }
+  .tool.has-filter .dot { display: block; }
   #tools .spacer { flex: 1; }
   .brand { width: 18px; height: 18px; flex: none; border-radius: 4px; object-fit: contain; }
   input[type=search] { flex: 1; min-width: 0; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 4px 8px; font: inherit; }
@@ -57,8 +60,22 @@
   .chips { flex-wrap: wrap; }
   .chip { background: #26292d; border-radius: 12px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
   .chip.on { background: #fb7299; color: #fff; }
-  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.86); color: #fff; padding: 6px 12px; border-radius: 14px; display: none; z-index: 9; max-width: 92%; text-align: center; }
+  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.86); color: #fff; padding: 6px 12px; border-radius: 14px; display: none; z-index: 30; max-width: 92%; text-align: center; }
   #toast button { margin-left: 8px; background: #fb7299; color: #fff; }
+  #panel { position: absolute; right: 8px; top: calc(100% - 2px); width: 248px; background: #1f2225; border: 1px solid #2f3337; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); z-index: 20; font-size: 12px; }
+  #panel[hidden] { display: none; }
+  .pgroup { display: flex; flex-direction: column; gap: 4px; }
+  .plabel { color: #8f9399; font-size: 11px; }
+  .pseg { display: flex; gap: 6px; }
+  .pseg button { flex: 1; padding: 4px 8px; }
+  .pseg button.on { background: #fb7299; color: #fff; }
+  .prow2 { display: flex; align-items: center; gap: 6px; }
+  .prow2 input { width: 70px; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 3px 6px; font: inherit; }
+  .pcheck { display: flex; align-items: center; gap: 6px; cursor: pointer; color: #cfd1d4; }
+  .pcheck input { margin: 0; }
+  .pfoot { display: flex; justify-content: space-between; }
+  .pfoot button { padding: 3px 10px; }
+  .phint { color: #6f7378; font-size: 11px; }
 </style>
 </head>
 <body>
@@ -78,10 +95,35 @@
     <img class="brand" src="/icons/bili" alt="">
     <span id="me"></span>
     <span class="spacer"></span>
-    <button type="button" class="tool" id="layout" title="切换单列/双列"></button>
+    <button type="button" class="tool" id="settingsBtn" title="设置：布局 / 时长过滤 / 竖屏过滤" aria-label="设置"><span class="dot"></span></button>
     <button type="button" class="tool" id="refresh" title="刷新当前列表（已在顶部时再按 Home 也可刷新）"></button>
   </div>
   <div class="row chips" id="favRow" hidden></div>
+  <div id="panel" hidden>
+    <div class="pgroup">
+      <div class="plabel">布局</div>
+      <div class="pseg" id="segCols">
+        <button type="button" data-cols="1">单列</button>
+        <button type="button" data-cols="2">双列</button>
+      </div>
+    </div>
+    <div class="pgroup">
+      <div class="plabel">时长范围（分钟，留空为不限）</div>
+      <div class="prow2">
+        <input type="number" id="minDur" min="0" step="1" placeholder="最短" inputmode="numeric">
+        <span>–</span>
+        <input type="number" id="maxDur" min="0" step="1" placeholder="最长" inputmode="numeric">
+      </div>
+    </div>
+    <div class="pgroup">
+      <label class="pcheck"><input type="checkbox" id="hideVertical"> 隐藏竖屏视频</label>
+      <div class="phint">竖屏按视频画幅判断（高 &gt; 宽），需要逐条向 B 站查询，首次开启会稍慢。</div>
+    </div>
+    <div class="pfoot">
+      <button type="button" id="resetPrefs">恢复默认</button>
+      <button type="button" id="closePanel">完成</button>
+    </div>
+  </div>
 </header>
 <main id="list"></main>
 <div id="toast"></div>
@@ -96,18 +138,60 @@
   var qInput = document.getElementById("q");
   var toastEl = document.getElementById("toast");
   var meEl = document.getElementById("me");
-  var layoutBtn = document.getElementById("layout");
   var refreshBtn = document.getElementById("refresh");
+  var settingsBtn = document.getElementById("settingsBtn");
+  var panel = document.getElementById("panel");
+  var segCols = document.getElementById("segCols");
+  var minInput = document.getElementById("minDur");
+  var maxInput = document.getElementById("maxDur");
+  var hideVertInput = document.getElementById("hideVertical");
+
+  var DEFAULTS = { cols: 1, minDur: "", maxDur: "", hideVertical: false };
+  var prefs = loadPrefs();
 
   var state = {
     kind: "home", cursor: "", q: "", folder: "", bvid: "", loading: false, done: true,
-    seq: 0, cols: 1, busy: false, playToken: 0, playingBvid: "", cards: {}
+    seq: 0, busy: false, playToken: 0, cards: {}, seen: {}, hidden: 0, streak: 0
   };
   var folders = [];
 
-  function setIcon(el, name) {
-    el.style.setProperty("--icon", "url(/icons/" + name + ".svg)");
+  function loadPrefs() {
+    try {
+      var raw = localStorage.getItem("biliBrowsePrefs");
+      if (raw) {
+        var p = JSON.parse(raw) || {};
+        function num(v) { return (typeof v === "number" && isFinite(v) && v >= 0) ? v : ""; }
+        return {
+          cols: p.cols === 2 ? 2 : 1,
+          minDur: num(p.minDur),
+          maxDur: num(p.maxDur),
+          hideVertical: !!p.hideVertical
+        };
+      }
+      var cols = localStorage.getItem("biliBrowseCols") === "2" ? 2 : 1;
+      return { cols: cols, minDur: "", maxDur: "", hideVertical: false };
+    } catch (e) { return { cols: 1, minDur: "", maxDur: "", hideVertical: false }; }
   }
+  function savePrefs() {
+    try {
+      localStorage.setItem("biliBrowsePrefs", JSON.stringify(prefs));
+      localStorage.setItem("biliBrowseCols", String(prefs.cols));
+    } catch (e) {}
+  }
+  function filtersActive() {
+    return prefs.minDur !== "" || prefs.maxDur !== "" || prefs.hideVertical;
+  }
+  function passes(item) {
+    var d = Number(item.duration) || 0;
+    if (d > 0) {
+      if (prefs.minDur !== "" && d < prefs.minDur * 60) return false;
+      if (prefs.maxDur !== "" && d > prefs.maxDur * 60) return false;
+    }
+    if (prefs.hideVertical && item.vertical === true) return false;
+    return true;
+  }
+
+  function setIcon(el, name) { el.style.setProperty("--icon", "url(/icons/" + name + ".svg)"); }
   function makeIcon(name) {
     var i = document.createElement("i");
     i.className = "icon";
@@ -119,7 +203,19 @@
       b.appendChild(makeIcon(b.getAttribute("data-kind")));
     });
     document.getElementById("searchBtn").appendChild(makeIcon("search"));
-    setIcon(refreshBtn.appendChild(makeIcon("refresh")), "refresh");
+    refreshBtn.appendChild(makeIcon("refresh"));
+    settingsBtn.insertBefore(makeIcon("settings"), settingsBtn.firstChild);
+  }
+
+  function applyPrefs() {
+    listEl.classList.toggle("grid2", prefs.cols === 2);
+    Array.prototype.forEach.call(segCols.querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", Number(b.getAttribute("data-cols")) === prefs.cols);
+    });
+    minInput.value = prefs.minDur === "" ? "" : String(prefs.minDur);
+    maxInput.value = prefs.maxDur === "" ? "" : String(prefs.maxDur);
+    hideVertInput.checked = !!prefs.hideVertical;
+    settingsBtn.classList.toggle("has-filter", filtersActive());
   }
 
   function toast(text, ms) {
@@ -143,9 +239,7 @@
     try { localStorage.setItem("biliBrowseLastBvid", bvid); } catch (e) {}
   }
 
-  function fetchJson(url) {
-    return fetch(url).then(function (r) { return r.json(); });
-  }
+  function fetchJson(url) { return fetch(url).then(function (r) { return r.json(); }); }
 
   function showError(data) {
     var text = (data && (data.detail || data.state)) || "未知错误";
@@ -211,6 +305,27 @@
     listEl.appendChild(node);
   }
 
+  function viewportShort() {
+    var doc = document.documentElement;
+    var h = Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0);
+    return h - window.innerHeight < 160;
+  }
+
+  var FILL_STREAK_LIMIT = 6;
+
+  function ensureFilled() {
+    if (state.loading || state.done) return;
+    if (state.kind === "related" && !state.bvid) return;
+    if (state.streak >= FILL_STREAK_LIMIT) {
+      // Several pages in a row produced nothing visible (filter too strict).
+      state.done = true;
+      note("当前筛选条件下没有更多内容（已隐藏 " + state.hidden + " 条）");
+      return;
+    }
+    if (!viewportShort()) return;
+    load(false);
+  }
+
   function load(reset) {
     if (reset) {
       state.seq += 1;
@@ -218,30 +333,53 @@
       state.done = false;
       state.loading = false;
       state.cards = {};
+      state.seen = {};
+      state.hidden = 0;
+      state.streak = 0;
       listEl.textContent = "";
     }
     if (state.loading || state.done) return;
+    if (state.kind === "related" && !state.bvid) {
+      state.done = true;
+      note("先播放一个视频才会出现相关推荐");
+      return;
+    }
     state.loading = true;
     var seq = state.seq;
+    var prevCursor = state.cursor;
     var params = new URLSearchParams({
       kind: state.kind, cursor: state.cursor || "", q: state.q || "",
       folder: state.folder || "", bvid: state.bvid || ""
     });
-    if (state.kind === "related" && !state.bvid) {
-      state.loading = false; state.done = true;
-      note("先播放一个视频才会出现相关推荐");
-      return;
-    }
+    if (prefs.hideVertical) params.set("vertical", "1");
     fetchJson("/api/feed?" + params.toString()).then(function (data) {
       if (seq !== state.seq) return;
       state.loading = false;
       if (!data.ok) { state.done = true; showError(data); return; }
       var items = data.items || [];
-      items.forEach(function (item) { listEl.appendChild(card(item)); });
-      state.cursor = data.next || "";
-      state.done = !data.next;
-      if (!items.length && !state.cursor) note("这里没有内容");
-      if (state.done && items.length) note("已到底部");
+      var added = 0;
+      items.forEach(function (item) {
+        if (!item || !item.bvid) return;
+        if (state.seen[item.bvid]) return;
+        state.seen[item.bvid] = true;
+        if (!passes(item)) { state.hidden += 1; return; }
+        listEl.appendChild(card(item));
+        added += 1;
+      });
+      if (added > 0) state.streak = 0; else state.streak += 1;
+      var next = data.next || "";
+      state.done = !next || (next === prevCursor && !items.length);
+      state.cursor = next;
+      if (state.done) {
+        if (!listEl.children.length) {
+          note(state.hidden ? "没有符合筛选条件的内容（已隐藏 " + state.hidden + " 条）" : "这里没有内容");
+        } else if (state.hidden) {
+          note("已到底部 · 已隐藏 " + state.hidden + " 条");
+        } else {
+          note("已到底部");
+        }
+      }
+      ensureFilled();
     }).catch(function () {
       if (seq !== state.seq) return;
       state.loading = false; state.done = true;
@@ -279,7 +417,6 @@
       fetchJson("/api/play-status").then(function (data) {
         if (token !== state.playToken) return;
         if (data && data.playing) {
-          state.playingBvid = bvid;
           settlePlay(bvid, "playing", "PotPlayer 已开始播放", 1800);
           return;
         }
@@ -389,19 +526,13 @@
     load(true);
   }
 
-  function applyLayout() {
-    listEl.classList.toggle("grid2", state.cols === 2);
-    layoutBtn.textContent = "";
-    layoutBtn.appendChild(makeIcon(state.cols === 2 ? "single" : "grid"));
-    layoutBtn.title = state.cols === 2 ? "切换到单列" : "切换到双列";
-    try { localStorage.setItem("biliBrowseCols", String(state.cols)); } catch (e) {}
+  function openPanel(show) {
+    panel.hidden = !show;
+    settingsBtn.classList.toggle("on", show);
   }
 
-  try {
-    state.cols = localStorage.getItem("biliBrowseCols") === "2" ? 2 : 1;
-  } catch (e) { state.cols = 1; }
   initChrome();
-  applyLayout();
+  applyPrefs();
 
   tabsEl.addEventListener("click", function (event) {
     var button = event.target.closest("button[data-kind]");
@@ -418,9 +549,53 @@
 
   refreshBtn.addEventListener("click", function () { refreshCurrent(); });
 
-  layoutBtn.addEventListener("click", function () {
-    state.cols = state.cols === 2 ? 1 : 2;
-    applyLayout();
+  settingsBtn.addEventListener("click", function (event) {
+    event.stopPropagation();
+    openPanel(panel.hidden);
+  });
+  document.getElementById("closePanel").addEventListener("click", function () { openPanel(false); });
+  document.addEventListener("click", function (event) {
+    if (panel.hidden) return;
+    if (panel.contains(event.target) || settingsBtn.contains(event.target)) return;
+    openPanel(false);
+  });
+
+  segCols.addEventListener("click", function (event) {
+    var b = event.target.closest("button[data-cols]");
+    if (!b) return;
+    prefs.cols = Number(b.getAttribute("data-cols")) === 2 ? 2 : 1;
+    savePrefs(); applyPrefs();
+    ensureFilled();
+  });
+
+  function readNumber(input) {
+    var raw = (input.value || "").trim();
+    if (raw === "") return "";
+    var n = Number(raw);
+    if (!isFinite(n) || n < 0) return "";
+    return Math.round(n);
+  }
+  function onDurationChange() {
+    var next = readNumber(minInput);
+    var nextMax = readNumber(maxInput);
+    if (next === prefs.minDur && nextMax === prefs.maxDur) return;
+    prefs.minDur = next;
+    prefs.maxDur = nextMax;
+    savePrefs(); applyPrefs();
+    if (state.kind !== "search") load(true);
+    else toast("已应用时长过滤", 900);
+  }
+  minInput.addEventListener("change", onDurationChange);
+  maxInput.addEventListener("change", onDurationChange);
+  hideVertInput.addEventListener("change", function () {
+    prefs.hideVertical = !!hideVertInput.checked;
+    savePrefs(); applyPrefs();
+    load(true);
+  });
+  document.getElementById("resetPrefs").addEventListener("click", function () {
+    prefs = { cols: DEFAULTS.cols, minDur: DEFAULTS.minDur, maxDur: DEFAULTS.maxDur, hideVertical: DEFAULTS.hideVertical };
+    savePrefs(); applyPrefs();
+    load(true);
   });
 
   searchForm.addEventListener("submit", function (event) {
@@ -433,12 +608,15 @@
     load(true);
   });
 
+  var resizeTimer = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(ensureFilled, 200);
+  });
   window.addEventListener("scroll", function () {
-    if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 320) load(false);
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320) load(false);
   });
 
-  // Home: first press scrolls back to top (browser default); when already at
-  // the top, another press refreshes the current list.
   window.addEventListener("keydown", function (event) {
     if (event.key !== "Home" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     var tag = event.target && event.target.tagName;

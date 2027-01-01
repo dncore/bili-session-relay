@@ -11,6 +11,7 @@ idle timeout or its maximum lifetime.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import html
 import json
@@ -140,7 +141,7 @@ def _digits(value, field):
     return text
 
 
-def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta=""):
+def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta="", vertical=None):
     return {
         "bvid": bvid,
         "url": _VIDEO_PREFIX + bvid,
@@ -151,7 +152,22 @@ def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta
         "duration": _seconds(duration),
         "progress": progress,
         "meta": meta,
+        "vertical": vertical,
     }
+
+
+def _is_vertical(dimension):
+    """True/False for a Bilibili dimension object, None when unknown."""
+    if not isinstance(dimension, dict):
+        return None
+    try:
+        width = int(dimension.get("width") or 0)
+        height = int(dimension.get("height") or 0)
+    except (TypeError, ValueError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return height > width
 
 
 class BrowseService:
@@ -170,6 +186,7 @@ class BrowseService:
         self._play_lock = threading.Lock()
         self._ready_at = None
         self._ready_url = ""
+        self._vcache = None
 
     # ----- Bilibili reads -------------------------------------------------
     def _call(self, path):
@@ -214,30 +231,108 @@ class BrowseService:
             "level": level,
         }
 
-    def feed(self, kind, *, cursor="", q="", folder="", bvid=""):
+    def feed(self, kind, *, cursor="", q="", folder="", bvid="", vertical=False):
         cursor = (cursor or "").strip()
         if kind == "home":
-            return self._home(cursor)
-        if kind == "dynamic":
-            return self._dynamic(cursor)
-        if kind == "favorites":
-            return self._favorites(cursor, folder)
-        if kind == "favfolders":
-            return self._favfolders()
-        if kind == "history":
-            return self._history(cursor)
-        if kind == "related":
-            return self._related(bvid)
-        if kind == "search":
-            return self._search(cursor, q)
-        raise BrowseError("Unknown feed kind")
+            result = self._home(cursor)
+        elif kind == "dynamic":
+            result = self._dynamic(cursor)
+        elif kind == "favorites":
+            result = self._favorites(cursor, folder)
+        elif kind == "favfolders":
+            result = self._favfolders()
+        elif kind == "history":
+            result = self._history(cursor)
+        elif kind == "related":
+            result = self._related(bvid)
+        elif kind == "search":
+            result = self._search(cursor, q)
+        else:
+            raise BrowseError("Unknown feed kind")
+        if vertical and result.get("items"):
+            self._fill_vertical(result["items"])
+        return result
+
+    # ----- portrait / landscape detection ---------------------------------
+    def _dimension_of(self, bvid):
+        """Look up one video's width/height through the public pagelist API."""
+        payload = self.fetch(_API + "/x/player/pagelist?bvid=" + quote(bvid), self.cookie())
+        if not isinstance(payload, dict) or payload.get("code") != 0:
+            return None
+        pages = payload.get("data")
+        if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
+            return None
+        return pages[0].get("dimension")
+
+    def _fill_vertical(self, items):
+        """Attach a vertical flag (True/False/None) to every item.
+
+        Feeds that already carry a dimension (related) are used directly; the
+        rest are resolved in parallel through pagelist and remembered in a
+        small on-disk cache so the same video is only looked up once.
+        """
+        cache = self._vertical_cache()
+        pending = []
+        for item in items:
+            if item.get("vertical") is not None:
+                continue
+            known = cache.get(item["bvid"])
+            if known is not None:
+                item["vertical"] = known
+            else:
+                pending.append(item["bvid"])
+        if pending:
+            def work(bvid):
+                try:
+                    return bvid, _is_vertical(self._dimension_of(bvid))
+                except Exception:
+                    return bvid, None
+
+            workers = min(6, len(pending))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for bvid, flag in pool.map(work, pending):
+                    if flag is None:
+                        continue
+                    cache[bvid] = flag
+                    for item in items:
+                        if item["bvid"] == bvid:
+                            item["vertical"] = flag
+            self._save_vertical_cache(cache)
+
+    def _vertical_cache(self):
+        if self._vcache is None:
+            self._vcache = {}
+            path = self._vertical_cache_path()
+            if path is not None and path.is_file():
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        self._vcache = {k: bool(v) for k, v in data.items() if isinstance(k, str)}
+                except (OSError, ValueError):
+                    self._vcache = {}
+        return self._vcache
+
+    def _vertical_cache_path(self):
+        return (self.state_dir / "vertical-cache.json") if self.state_dir is not None else None
+
+    def _save_vertical_cache(self, cache):
+        path = self._vertical_cache_path()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            staged = path.with_name(path.name + ".tmp")
+            staged.write_text(json.dumps(cache), encoding="utf-8")
+            os.replace(staged, path)
+        except OSError:
+            pass
 
     def _home(self, cursor):
         page = int(_digits(cursor or "1", "cursor"))
         if page < 1:
             page = 1
         data = self._data(
-            "/x/web-interface/index/top/feed/rcmd?fresh_type=3&feed_version=V8&ps=12"
+            "/x/web-interface/index/top/feed/rcmd?fresh_type=3&feed_version=V8&ps=20"
             "&fresh_idx=%d&fresh_idx_1h=%d" % (page, page)
         )
         items = []
@@ -374,6 +469,7 @@ class BrowseService:
                 author=owner.get("name"), mid=owner.get("mid"),
                 duration=row.get("duration"),
                 meta="%s 播放" % stat.get("view") if stat.get("view") is not None else "",
+                vertical=_is_vertical(row.get("dimension")),
             ))
         return {"items": items, "next": None}
 
@@ -482,7 +578,7 @@ class BrowseHTTPServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
     def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic,
-                 watch_process=None, watch=None):
+                 watch_process=None, watch=None, keeper=None):
         self.service = service
         self.idle_timeout = float(idle_timeout)
         self.max_lifetime = float(max_lifetime)
@@ -491,6 +587,8 @@ class BrowseHTTPServer(ThreadingHTTPServer):
         self.last_activity = self.started_at
         self.watch_process = watch_process
         self.watch = watch or process_running
+        # Optional GeometryKeeper for PotPlayer's list window (Windows only).
+        self.keeper = keeper
         super().__init__(address, BrowseRequestHandler)
 
     def get_request(self):
@@ -591,6 +689,7 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
                 payload = self.server.service.feed(
                     first("kind"), cursor=first("cursor"), q=first("q"),
                     folder=first("folder"), bvid=first("bvid"),
+                    vertical=first("vertical") in {"1", "true", "yes"},
                 )
                 self._json(200, {"ok": True, **payload}, head)
             except BrowseError as exc:
@@ -644,10 +743,10 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
 
 def make_server(port=DEFAULT_PORT, *, service, idle_timeout=DEFAULT_IDLE_TIMEOUT,
                 max_lifetime=DEFAULT_MAX_LIFETIME, host=DEFAULT_HOST, clock=time.monotonic,
-                watch_process=None, watch=None):
+                watch_process=None, watch=None, keeper=None):
     return BrowseHTTPServer((host, int(port)), service, idle_timeout=idle_timeout,
                             max_lifetime=max_lifetime, clock=clock,
-                            watch_process=watch_process, watch=watch)
+                            watch_process=watch_process, watch=watch, keeper=keeper)
 
 
 WATCH_INTERVAL = 5.0
@@ -675,6 +774,12 @@ def serve_until_idle(server):
     watched = bool(getattr(server, "watch_process", None))
     try:
         while True:
+            keeper = getattr(server, "keeper", None)
+            if keeper is not None:
+                try:
+                    keeper.tick()
+                except Exception:
+                    pass
             now = server.clock()
             if watch_expired(server, watch_state, now):
                 break

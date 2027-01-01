@@ -37,6 +37,7 @@ GLYPHS = {
     "grid": _SVG_HEAD + '<path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z"/></svg>',
     "single": _SVG_HEAD + '<path d="M3 4h18v3H3zM3 10.5h18v3H3zM17 17h4v3h-4zM3 17h12v3H3z"/></svg>',
     "search": _SVG_HEAD + '<path d="M10.5 3a7.5 7.5 0 0 1 6 12l4.7 4.7-1.4 1.4-4.7-4.7A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/></svg>',
+    "settings": _SVG_HEAD + '<rect x="3" y="5" width="18" height="2" rx="1"/><rect x="3" y="11" width="18" height="2" rx="1"/><rect x="3" y="17" width="18" height="2" rx="1"/><circle cx="15" cy="6" r="2.6"/><circle cx="9" cy="12" r="2.6"/><circle cx="16" cy="18" r="2.6"/></svg>',
     "play": _SVG_HEAD + '<path d="M8 5v14l11-7z"/></svg>',
     "pause": _SVG_HEAD + '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
 }
