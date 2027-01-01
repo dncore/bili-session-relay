@@ -18,6 +18,15 @@ import sys
 import time
 
 from .browser_api import BrowserProtocol, HOME
+from .browse_server import (
+    BrowseService,
+    DEFAULT_IDLE_TIMEOUT as BROWSE_DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_MAX_LIFETIME as BROWSE_DEFAULT_MAX_LIFETIME,
+    DEFAULT_PORT as BROWSE_DEFAULT_PORT,
+    make_server as make_browse_server,
+    serve_until_idle as serve_browse_until_idle,
+    server_url as browse_server_url,
+)
 from .danmaku_server import (
     DEFAULT_IDLE_TIMEOUT,
     DEFAULT_MAX_LIFETIME,
@@ -602,7 +611,7 @@ def setup_mode(args, base, config):
                 if config is None:
                     code, status = 5, {"state": "config-not-found"}
                 else:
-                    url = danmaku_server_url(args.port)
+                    url = danmaku_server_url(DANMAKU_DEFAULT_PORT if args.port is None else args.port)
                     sync = sync_danmaku_config(config, url, enable=True, backup_dir=Path(base) / "backups")
                     code, status = 0, {"state": "danmaku-installed", "server": url, "sync": sync}
             else:  # uninstall-danmaku
@@ -619,14 +628,87 @@ def setup_mode(args, base, config):
     return code
 
 
+def _browse_cookie(engine):
+    try:
+        record = engine.read()
+    except CorruptStore:
+        return ""
+    if record is None or record.get("verified") is not True or record.get("pending") is not None:
+        return ""
+    jar = record.get("jar") if isinstance(record.get("jar"), dict) else {}
+    header = jar.get("header")
+    return header if isinstance(header, str) else ""
+
+
+def _browse_play_flow(args, base, vault, engine, config):
+    """Build the on-demand renewal callbacks used by the local browse page."""
+
+    def play(_url):
+        try:
+            from playwright.sync_api import sync_playwright, Error as BrowserError
+        except ImportError:
+            return 5, {"state": "playwright-missing"}
+        try:
+            with instance_lock(base, timeout=args.lock_timeout):
+                with sync_playwright() as pw:
+                    return maintain(pw, base, engine, config, args.no_sync)
+        except LockTimeout:
+            return 5, {"state": "busy"}
+        except (BrowserError, BrowserUnavailable):
+            return 4, {"state": "browser-unavailable"}
+        except (CorruptStore, ValueError):
+            return 5, {"state": "invalid-vault"}
+
+    def login():
+        try:
+            from playwright.sync_api import sync_playwright, Error as BrowserError
+        except ImportError:
+            return 5, {"state": "playwright-missing"}
+        try:
+            with instance_lock(base, timeout=args.lock_timeout):
+                with sync_playwright() as pw:
+                    return login_session(pw, base, vault, engine, config, relogin=True, no_sync=args.no_sync)
+        except LockTimeout:
+            return 5, {"state": "busy"}
+        except (BrowserError, BrowserUnavailable):
+            return 4, {"state": "browser-unavailable"}
+        except (CorruptStore, ValueError):
+            return 5, {"state": "invalid-vault"}
+
+    return play, login
+
+
+def browse_serve_mode(args, base, config):
+    try:
+        tighten(base)
+        vault = make_vault(base)
+        engine = Engine(vault, args.profile)
+    except (OSError, RuntimeError, ValueError, CorruptStore):
+        print_safe({"state": "storage-unavailable"}, 5)
+        return 5
+    play, login = _browse_play_flow(args, base, vault, engine, config)
+    service = BrowseService(cookie=lambda: _browse_cookie(engine), play=play, login=login)
+    idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
+    lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime
+    port = BROWSE_DEFAULT_PORT if args.port is None else args.port
+    try:
+        server = make_browse_server(port, service=service, idle_timeout=idle, max_lifetime=lifetime)
+    except (OSError, RuntimeError, ValueError):
+        print_safe({"state": "storage-unavailable"}, 5)
+        return 5
+    print_safe({"state": "browse-serving", "url": browse_server_url(server.server_address[1])}, 0)
+    serve_browse_until_idle(server)
+    return 0
+
+
 def danmaku_serve_mode(args, base):
     try:
         tighten(base)
         server = make_danmaku_server(
-            args.port,
+            DANMAKU_DEFAULT_PORT if args.port is None else args.port,
             base=base,
-            idle_timeout=args.idle_timeout,
-            max_lifetime=args.max_lifetime,
+            idle_timeout=DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout,
+            max_lifetime=DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime,
         )
     except (OSError, RuntimeError, ValueError):
         print_safe({"state": "storage-unavailable"}, 5)
@@ -652,6 +734,7 @@ def build_parser():
             "install-danmaku",
             "uninstall-danmaku",
             "danmaku-serve",
+            "browse-serve",
         ],
     )
     parser.add_argument("target", nargs="?", help="potplayer://... or http(s) URL for open-url")
@@ -663,9 +746,9 @@ def build_parser():
     parser.add_argument("--browser-window", action="store_true", help="login: use a visible dedicated Chrome window instead of the small QR panel")
     parser.add_argument("--notify", action="store_true", help="show native dialogs for protocol failures/login")
     parser.add_argument("--lock-timeout", type=float, default=45.0)
-    parser.add_argument("--port", type=int, default=DANMAKU_DEFAULT_PORT, help="loopback port for the local danmaku service")
-    parser.add_argument("--idle-timeout", type=float, default=DEFAULT_IDLE_TIMEOUT)
-    parser.add_argument("--max-lifetime", type=float, default=DEFAULT_MAX_LIFETIME)
+    parser.add_argument("--port", type=int, default=None, help="loopback port (default: 47291 danmaku, 47292 browse)")
+    parser.add_argument("--idle-timeout", type=float, default=None)
+    parser.add_argument("--max-lifetime", type=float, default=None)
     return parser
 
 
@@ -688,6 +771,8 @@ def main(argv=None):
         return setup_mode(args, base, config)
     if args.mode == "danmaku-serve":
         return danmaku_serve_mode(args, base)
+    if args.mode == "browse-serve":
+        return browse_serve_mode(args, base, config)
     return regular_mode(args, base, config)
 
 

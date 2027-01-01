@@ -1,0 +1,680 @@
+"""Transient loopback page service for the PotPlayer Bilibili browser panel.
+
+The PotPlayer extension (Bilibili Browser) loads this local page inside its
+WebView2 panel. The page lists Bilibili feeds (home, dynamic, favourites,
+history, related, search) using the relay's own session, and hands a clicked
+video back to PotPlayer only after the same on-demand renewal as the protocol
+entry has run and the fresh cookie has been written to Bilibili_Config.json.
+
+It is not a daemon: the extension starts it on demand, and it exits after an
+idle timeout or its maximum lifetime.
+"""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import html
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from urllib.error import URLError
+from urllib.parse import parse_qs, quote, urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+SERVICE_NAME = "bili-session-relay-browse"
+SERVICE_VERSION = 1
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 47292
+DEFAULT_IDLE_TIMEOUT = 300.0
+DEFAULT_MAX_LIFETIME = 8 * 3600.0
+FETCH_TIMEOUT = 12.0
+MAX_RESPONSE = 4 * 1024 * 1024
+_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_API = "https://api.bilibili.com"
+_PAGE = Path(__file__).resolve().with_name("browse_page.html")
+_OPENER = build_opener(ProxyHandler({}))
+_TAG = re.compile(r"<[^>]+>")
+_BVID = re.compile(r"^BV[0-9A-Za-z]{10}$")
+_VIDEO_PREFIX = "https://www.bilibili.com/video/"
+_MEDIA_HOSTS = ("hdslb.com", "bilibili.com", "bilivideo.com", "bilivideo.cn", "biliimg.com")
+
+
+class BrowseError(ValueError):
+    """A caller-supplied parameter is invalid."""
+
+
+class BrowseUnavailable(RuntimeError):
+    """Bilibili or the stored session could not answer."""
+
+
+class BrowseServerError(RuntimeError):
+    """The transient local page service could not be started."""
+
+
+def server_url(port):
+    return "http://%s:%d" % (DEFAULT_HOST, int(port))
+
+
+def _fetch_json(url, cookie):
+    headers = {
+        "User-Agent": _UA,
+        "Referer": "https://www.bilibili.com/",
+        "Accept": "application/json",
+    }
+    if cookie:
+        headers["Cookie"] = cookie
+    try:
+        request = Request(url, headers=headers)
+        with _OPENER.open(request, timeout=FETCH_TIMEOUT) as response:
+            raw = response.read(MAX_RESPONSE + 1)
+    except (OSError, URLError, ValueError):
+        raise BrowseUnavailable("bilibili request failed") from None
+    if len(raw) > MAX_RESPONSE:
+        raise BrowseUnavailable("bilibili response is too large")
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        raise BrowseUnavailable("bilibili response is not json") from None
+    return payload
+
+
+def _clean(value):
+    if not isinstance(value, str):
+        return ""
+    return html.unescape(_TAG.sub("", value)).strip()
+
+
+def _cover(value):
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if text.startswith("//"):
+        text = "https:" + text
+    elif text.startswith("http://"):
+        text = "https://" + text[7:]
+    if not text.startswith("https://"):
+        return ""
+    host = (urlsplit(text).hostname or "").lower()
+    if not any(host == d or host.endswith("." + d) for d in _MEDIA_HOSTS):
+        return ""
+    return text
+
+
+def _seconds(value):
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    if not isinstance(value, str):
+        return 0
+    text = value.strip()
+    if not text:
+        return 0
+    if text.isdigit():
+        return int(text)
+    total = 0
+    for part in text.split(":"):
+        try:
+            number = int(float(part))
+        except ValueError:
+            return 0
+        total = total * 60 + number
+    return total
+
+
+def _digits(value, field):
+    text = str(value or "").strip()
+    if not text.isdigit():
+        raise BrowseError("Invalid %s" % field)
+    return text
+
+
+def _item(*, bvid, title, cover, author, duration, mid=None, progress=None, meta=""):
+    return {
+        "bvid": bvid,
+        "url": _VIDEO_PREFIX + bvid,
+        "title": _clean(title),
+        "cover": _cover(cover),
+        "author": _clean(author),
+        "mid": mid,
+        "duration": _seconds(duration),
+        "progress": progress,
+        "meta": meta,
+    }
+
+
+class BrowseService:
+    """Normalises Bilibili web APIs for the local page and relays play requests."""
+
+    def __init__(self, *, cookie, play=None, login=None, fetch=None, page_path=None):
+        self.cookie = cookie if callable(cookie) else (lambda: str(cookie or ""))
+        self.play = play
+        self.login = login
+        self.fetch = fetch or _fetch_json
+        self.page_path = Path(page_path) if page_path is not None else _PAGE
+        self._play_lock = threading.Lock()
+
+    # ----- Bilibili reads -------------------------------------------------
+    def _call(self, path):
+        payload = self.fetch(_API + path, self.cookie())
+        if not isinstance(payload, dict):
+            raise BrowseUnavailable("bilibili response invalid")
+        return payload
+
+    def _data(self, path):
+        payload = self._call(path)
+        if payload.get("code") != 0:
+            raise BrowseUnavailable("bilibili code %s" % payload.get("code"))
+        data = payload.get("data")
+        if data is None:
+            return {}
+        if not isinstance(data, (dict, list)):
+            raise BrowseUnavailable("bilibili data invalid")
+        return data
+
+    def _nav(self):
+        payload = self._call("/x/web-interface/nav")
+        if payload.get("code") != 0:
+            return None
+        data = payload.get("data")
+        if isinstance(data, dict) and data.get("isLogin"):
+            return data
+        return None
+
+    def session(self):
+        data = self._nav()
+        if data is None:
+            return {"state": "login-required"}
+        level = None
+        info = data.get("level_info")
+        if isinstance(info, dict):
+            level = info.get("current_level")
+        return {
+            "state": "ready",
+            "uname": data.get("uname") or "",
+            "mid": data.get("mid"),
+            "face": _cover(data.get("face")),
+            "level": level,
+        }
+
+    def feed(self, kind, *, cursor="", q="", folder="", bvid=""):
+        cursor = (cursor or "").strip()
+        if kind == "home":
+            return self._home(cursor)
+        if kind == "dynamic":
+            return self._dynamic(cursor)
+        if kind == "favorites":
+            return self._favorites(cursor, folder)
+        if kind == "favfolders":
+            return self._favfolders()
+        if kind == "history":
+            return self._history(cursor)
+        if kind == "related":
+            return self._related(bvid)
+        if kind == "search":
+            return self._search(cursor, q)
+        raise BrowseError("Unknown feed kind")
+
+    def _home(self, cursor):
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        data = self._data(
+            "/x/web-interface/index/top/feed/rcmd?fresh_type=3&feed_version=V8&ps=12"
+            "&fresh_idx=%d&fresh_idx_1h=%d" % (page, page)
+        )
+        items = []
+        for row in data.get("item") or []:
+            if not isinstance(row, dict):
+                continue
+            bvid = row.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            stat = row.get("stat") if isinstance(row.get("stat"), dict) else {}
+            owner = row.get("owner") if isinstance(row.get("owner"), dict) else {}
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("pic"),
+                author=owner.get("name"), mid=owner.get("mid"),
+                duration=row.get("duration"),
+                meta="%s 播放" % stat.get("view") if stat.get("view") is not None else "",
+            ))
+        return {"items": items, "next": str(page + 1)}
+
+    def _dynamic(self, cursor):
+        path = "/x/polymer/web-dynamic/v1/feed/all?timezone_offset=-480&type=video"
+        if cursor:
+            path += "&offset=" + quote(cursor, safe="")
+        data = self._data(path)
+        items = []
+        for entry in data.get("items") or []:
+            if not isinstance(entry, dict):
+                continue
+            modules = entry.get("modules") if isinstance(entry.get("modules"), dict) else {}
+            dynamic = modules.get("module_dynamic") if isinstance(modules.get("module_dynamic"), dict) else {}
+            major = dynamic.get("major") if isinstance(dynamic.get("major"), dict) else {}
+            archive = major.get("archive") if isinstance(major.get("archive"), dict) else {}
+            bvid = archive.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            author = modules.get("module_author") if isinstance(modules.get("module_author"), dict) else {}
+            items.append(_item(
+                bvid=bvid, title=archive.get("title"), cover=archive.get("cover"),
+                author=author.get("name"), mid=author.get("mid"),
+                duration=archive.get("duration_text"),
+            ))
+        nxt = data.get("offset") if data.get("has_more") else None
+        return {"items": items, "next": str(nxt) if nxt else None}
+
+    def _favfolders(self):
+        data = self._nav()
+        if data is None:
+            raise BrowseUnavailable("login required")
+        mid = data.get("mid")
+        payload = self._data("/x/v3/fav/folder/created/list-all?up_mid=%s" % quote(str(mid)))
+        folders = []
+        for row in payload.get("list") or []:
+            if not isinstance(row, dict) or row.get("id") is None:
+                continue
+            folders.append({
+                "id": str(row.get("id")),
+                "title": _clean(row.get("title")),
+                "count": row.get("media_count") or 0,
+            })
+        return {"folders": folders, "items": [], "next": None}
+
+    def _favorites(self, cursor, folder):
+        folder = _digits(folder, "folder")
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        data = self._data(
+            "/x/v3/fav/resource/list?media_id=%s&pn=%d&ps=20&platform=web" % (folder, page)
+        )
+        items = []
+        for row in data.get("medias") or []:
+            if not isinstance(row, dict):
+                continue
+            bvid = row.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            upper = row.get("upper") if isinstance(row.get("upper"), dict) else {}
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("cover"),
+                author=upper.get("name"), mid=upper.get("mid"),
+                duration=row.get("duration"),
+            ))
+        return {"items": items, "next": str(page + 1) if data.get("has_more") else None}
+
+    def _history(self, cursor):
+        max_token, view_at = "0", "0"
+        if cursor:
+            parts = cursor.split(",", 1)
+            if len(parts) != 2:
+                raise BrowseError("Invalid cursor")
+            max_token, view_at = _digits(parts[0], "cursor"), _digits(parts[1], "cursor")
+        data = self._data(
+            "/x/web-interface/history/cursor?max=%s&view_at=%s&business=archive&ps=20"
+            % (max_token, view_at)
+        )
+        items = []
+        for row in data.get("list") or []:
+            if not isinstance(row, dict):
+                continue
+            history = row.get("history") if isinstance(row.get("history"), dict) else {}
+            bvid = history.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("cover"),
+                author=row.get("author_name"), mid=row.get("author_mid"),
+                duration=row.get("duration"), progress=row.get("progress"),
+            ))
+        nxt = None
+        point = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
+        if items and point.get("max") is not None and point.get("view_at") is not None:
+            nxt = "%s,%s" % (point.get("max"), point.get("view_at"))
+        return {"items": items, "next": nxt}
+
+    def _related(self, bvid):
+        bvid = (bvid or "").strip()
+        if not _BVID.match(bvid):
+            raise BrowseError("Invalid bvid")
+        payload = self._call("/x/web-interface/archive/related?bvid=" + quote(bvid))
+        if payload.get("code") != 0:
+            raise BrowseUnavailable("bilibili code %s" % payload.get("code"))
+        rows = payload.get("data")
+        items = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            candidate = row.get("bvid") or ""
+            if not _BVID.match(candidate):
+                continue
+            owner = row.get("owner") if isinstance(row.get("owner"), dict) else {}
+            stat = row.get("stat") if isinstance(row.get("stat"), dict) else {}
+            items.append(_item(
+                bvid=candidate, title=row.get("title"), cover=row.get("pic"),
+                author=owner.get("name"), mid=owner.get("mid"),
+                duration=row.get("duration"),
+                meta="%s 播放" % stat.get("view") if stat.get("view") is not None else "",
+            ))
+        return {"items": items, "next": None}
+
+    def _search(self, cursor, q):
+        keyword = (q or "").strip()
+        if not keyword:
+            raise BrowseError("Missing query")
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        data = self._data(
+            "/x/web-interface/search/type?search_type=video&keyword=%s&page=%d"
+            % (quote(keyword), page)
+        )
+        rows = data.get("result")
+        items = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            bvid = row.get("bvid") or ""
+            if not _BVID.match(bvid):
+                continue
+            items.append(_item(
+                bvid=bvid, title=row.get("title"), cover=row.get("pic"),
+                author=row.get("author"), duration=row.get("duration"),
+                meta="%s 播放" % row.get("play") if row.get("play") is not None else "",
+            ))
+        total = data.get("numPages") or 0
+        nxt = str(page + 1) if isinstance(total, int) and page < total else None
+        return {"items": items, "next": nxt}
+
+    # ----- playback relay -------------------------------------------------
+    def play_url(self, url):
+        if not isinstance(url, str) or not url.startswith(_VIDEO_PREFIX):
+            raise BrowseError("Unsupported url")
+        if any(ch.isspace() for ch in url) or len(url) > 512:
+            raise BrowseError("Unsupported url")
+        if self.play is None:
+            raise BrowseUnavailable("playback helper unavailable")
+        with self._play_lock:
+            code, status = self.play(url)
+        status = status if isinstance(status, dict) else {}
+        return {
+            "ok": code == 0,
+            "state": status.get("state") or ("ready" if code == 0 else "error"),
+            "sync": status.get("sync"),
+        }
+
+    def login_now(self):
+        if self.login is None:
+            raise BrowseUnavailable("login helper unavailable")
+        with self._play_lock:
+            code, status = self.login()
+        status = status if isinstance(status, dict) else {}
+        return {"ok": code == 0, "state": status.get("state") or ("ready" if code == 0 else "error")}
+
+
+class BrowseHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic):
+        self.service = service
+        self.idle_timeout = float(idle_timeout)
+        self.max_lifetime = float(max_lifetime)
+        self.clock = clock
+        self.started_at = clock()
+        self.last_activity = self.started_at
+        super().__init__(address, BrowseRequestHandler)
+
+    def get_request(self):
+        self.last_activity = self.clock()
+        return super().get_request()
+
+
+class BrowseRequestHandler(BaseHTTPRequestHandler):
+    server_version = "BiliSessionRelayBrowse/1"
+
+    def log_message(self, format, *args):
+        return
+
+    def _send(self, code, body=b"", content_type="application/json; charset=utf-8", head=False):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not head:
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+    def _json(self, code, payload, head=False):
+        self._send(code, json.dumps(payload, ensure_ascii=False), head=head)
+
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        port = self.server.server_address[1]
+        return host in {"127.0.0.1:%d" % port, "localhost:%d" % port, "127.0.0.1", "localhost"}
+
+    def do_HEAD(self):
+        self._handle_get(head=True)
+
+    def do_GET(self):
+        self._handle_get(head=False)
+
+    def _handle_get(self, head):
+        if not self._host_ok():
+            self._json(403, {"ok": False, "state": "forbidden"}, head)
+            return
+        parsed = urlsplit(self.path)
+        if parsed.path in {"/", "/index.html"}:
+            try:
+                page = self.server.service.page_path.read_text(encoding="utf-8")
+            except OSError:
+                self._json(500, {"ok": False, "state": "page-missing"}, head)
+                return
+            self._send(200, page, "text/html; charset=utf-8", head)
+            return
+        if parsed.path == "/health":
+            self._json(200, {"ok": True, "service": SERVICE_NAME, "version": SERVICE_VERSION}, head)
+            return
+        if parsed.path == "/api/ping":
+            self._json(200, {"ok": True}, head)
+            return
+        if parsed.path == "/api/session":
+            try:
+                payload = self.server.service.session()
+                self._json(200, {"ok": True, **payload}, head)
+            except BrowseUnavailable as exc:
+                self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)}, head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
+        if parsed.path == "/api/feed":
+            query = parse_qs(parsed.query, keep_blank_values=True)
+
+            def first(name):
+                values = query.get(name)
+                return values[0] if values else ""
+
+            try:
+                payload = self.server.service.feed(
+                    first("kind"), cursor=first("cursor"), q=first("q"),
+                    folder=first("folder"), bvid=first("bvid"),
+                )
+                self._json(200, {"ok": True, **payload}, head)
+            except BrowseError as exc:
+                self._json(400, {"ok": False, "state": "bad-request", "detail": str(exc)}, head)
+            except BrowseUnavailable as exc:
+                self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)}, head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
+        self._json(404, {"ok": False, "state": "not-found"}, head)
+
+    def do_POST(self):
+        if not self._host_ok():
+            self._json(403, {"ok": False, "state": "forbidden"})
+            return
+        parsed = urlsplit(self.path)
+        if parsed.path not in {"/api/play", "/api/login"}:
+            self._json(404, {"ok": False, "state": "not-found"})
+            return
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            self._json(403, {"ok": False, "state": "forbidden"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > 65536:
+            self._json(400, {"ok": False, "state": "bad-request"})
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"ok": False, "state": "bad-request"})
+            return
+        if not isinstance(body, dict):
+            self._json(400, {"ok": False, "state": "bad-request"})
+            return
+        try:
+            if parsed.path == "/api/play":
+                self._json(200, self.server.service.play_url(body.get("url")))
+            else:
+                self._json(200, self.server.service.login_now())
+        except BrowseError as exc:
+            self._json(400, {"ok": False, "state": "bad-request", "detail": str(exc)})
+        except BrowseUnavailable as exc:
+            self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)})
+        except Exception:
+            self._json(500, {"ok": False, "state": "internal-error"})
+
+
+def make_server(port=DEFAULT_PORT, *, service, idle_timeout=DEFAULT_IDLE_TIMEOUT,
+                max_lifetime=DEFAULT_MAX_LIFETIME, host=DEFAULT_HOST, clock=time.monotonic):
+    return BrowseHTTPServer((host, int(port)), service, idle_timeout=idle_timeout,
+                            max_lifetime=max_lifetime, clock=clock)
+
+
+def serve_until_idle(server):
+    """Serve requests and return after the idle timeout or maximum lifetime."""
+    server.timeout = 0.5
+    try:
+        while True:
+            now = server.clock()
+            if now - server.last_activity >= server.idle_timeout:
+                break
+            if now - server.started_at >= server.max_lifetime:
+                break
+            server.timeout = max(0.05, min(0.5, server.idle_timeout, server.max_lifetime))
+            server.handle_request()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def health_payload(port, timeout=0.6):
+    try:
+        with _OPENER.open(server_url(port) + "/health", timeout=timeout) as response:
+            if response.status != 200:
+                return None
+            payload = json.loads(response.read(4096).decode("utf-8"))
+    except Exception:
+        return None
+    if isinstance(payload, dict) and payload.get("service") == SERVICE_NAME and payload.get("ok") is True:
+        return payload
+    return None
+
+
+def is_healthy(port, timeout=0.6):
+    return health_payload(port, timeout=timeout) is not None
+
+
+def _port_available(port, host=DEFAULT_HOST):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind((host, int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _windowless_python(executable=None):
+    exe = executable or sys.executable
+    if os.name == "nt":
+        candidate = Path(exe).with_name("pythonw.exe")
+        if candidate.is_file():
+            return str(candidate)
+    return str(exe)
+
+
+def ensure_server(port=DEFAULT_PORT, *, base=None, idle_timeout=DEFAULT_IDLE_TIMEOUT,
+                  max_lifetime=DEFAULT_MAX_LIFETIME, spawn=None, health_fn=None,
+                  startup_timeout=6.0):
+    """Return a healthy browse server URL, starting a transient one if needed."""
+    port = int(port)
+    if not 1 <= port <= 65535:
+        raise BrowseServerError("Invalid port")
+    health_fn = health_fn or is_healthy
+    spawn = spawn or subprocess.Popen
+    if health_fn(port):
+        return {"url": server_url(port), "port": port, "started": False}
+    if not _port_available(port):
+        raise BrowseServerError("Port is used by another process")
+    entry = Path(__file__).resolve().parents[1] / "tools" / "browse_server.py"
+    command = [
+        _windowless_python(), str(entry),
+        "--port", str(port),
+        "--idle-timeout", str(float(idle_timeout)),
+        "--max-lifetime", str(float(max_lifetime)),
+    ]
+    if base is not None:
+        command += ["--base", str(base)]
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        process = spawn(command, **kwargs)
+    except OSError:
+        raise BrowseServerError("Could not start browse server") from None
+    deadline = time.monotonic() + max(0.2, float(startup_timeout))
+    while time.monotonic() < deadline:
+        if health_fn(port):
+            return {"url": server_url(port), "port": port, "started": True}
+        poll = getattr(process, "poll", None)
+        if poll is not None and poll() is not None:
+            break
+        time.sleep(0.05)
+    terminate = getattr(process, "terminate", None)
+    if terminate is not None:
+        try:
+            terminate()
+        except OSError:
+            pass
+    raise BrowseServerError("Browse server did not become healthy")

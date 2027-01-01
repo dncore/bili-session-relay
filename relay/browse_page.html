@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bilibili 列表</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #17181a; color: #e6e7e9; font: 13px/1.45 "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: #1d1f22; border-bottom: 1px solid #2a2d31; padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  button { background: #26292d; color: #cfd1d4; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #31353a; }
+  button.tab.on { background: #fb7299; color: #fff; }
+  input[type=search] { flex: 1; min-width: 0; background: #26292d; border: 1px solid #33373c; color: #e6e7e9; border-radius: 6px; padding: 4px 8px; font: inherit; }
+  #me { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main { padding: 6px 6px 28px; }
+  .card { display: flex; gap: 8px; padding: 5px 6px; border-radius: 8px; cursor: pointer; }
+  .card:hover { background: #212428; }
+  .thumb { position: relative; flex: 0 0 128px; height: 72px; border-radius: 5px; overflow: hidden; background: #2a2d31; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.72); color: #fff; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #fb7299; }
+  .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sub { color: #8f9399; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { text-align: center; color: #8f9399; padding: 14px 8px; }
+  .chips { flex-wrap: wrap; }
+  .chip { background: #26292d; border-radius: 12px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+  .chip.on { background: #fb7299; color: #fff; }
+  #toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.86); color: #fff; padding: 6px 12px; border-radius: 14px; display: none; z-index: 9; max-width: 92%; text-align: center; }
+  #toast button { margin-left: 8px; background: #fb7299; color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row" id="tabs">
+    <button class="tab on" data-kind="home">首页</button>
+    <button class="tab" data-kind="dynamic">动态</button>
+    <button class="tab" data-kind="favorites">收藏</button>
+    <button class="tab" data-kind="history">历史</button>
+    <button class="tab" data-kind="related">相关</button>
+    <button id="refresh" title="刷新当前列表">刷新</button>
+  </div>
+  <div class="row chips" id="favRow" hidden></div>
+  <form class="row" id="searchForm">
+    <input type="search" id="q" placeholder="搜索视频">
+    <button type="submit">搜索</button>
+  </form>
+  <div id="me"></div>
+</header>
+<main id="list"></main>
+<div id="toast"></div>
+<script>
+(function () {
+  "use strict";
+
+  var listEl = document.getElementById("list");
+  var tabsEl = document.getElementById("tabs");
+  var favRow = document.getElementById("favRow");
+  var searchForm = document.getElementById("searchForm");
+  var qInput = document.getElementById("q");
+  var toastEl = document.getElementById("toast");
+  var meEl = document.getElementById("me");
+
+  var state = { kind: "home", cursor: "", q: "", folder: "", bvid: "", loading: false, done: true, seq: 0 };
+  var folders = [];
+
+  function toast(text, ms) {
+    toastEl.textContent = text;
+    toastEl.style.display = "block";
+    clearTimeout(toast._timer);
+    if (ms) toast._timer = setTimeout(function () { toastEl.style.display = "none"; }, ms);
+  }
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    var mm = (h > 0 && m < 10 ? "0" : "") + m;
+    return (h > 0 ? h + ":" : "") + mm + ":" + (s < 10 ? "0" + s : s);
+  }
+
+  function lastBvid() {
+    try { return localStorage.getItem("biliBrowseLastBvid") || ""; } catch (e) { return ""; }
+  }
+  function setLastBvid(bvid) {
+    try { localStorage.setItem("biliBrowseLastBvid", bvid); } catch (e) {}
+  }
+
+  function fetchJson(url) {
+    return fetch(url).then(function (r) { return r.json(); });
+  }
+
+  function showError(data) {
+    var text = (data && (data.detail || data.state)) || "未知错误";
+    toast("加载失败：" + text, 3500);
+  }
+
+  function card(item) {
+    var node = document.createElement("div");
+    node.className = "card";
+    var thumb = document.createElement("div");
+    thumb.className = "thumb";
+    if (item.cover) {
+      var img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = item.cover;
+      thumb.appendChild(img);
+    }
+    if (item.duration) {
+      var dur = document.createElement("span");
+      dur.className = "dur";
+      dur.textContent = fmtDur(item.duration);
+      thumb.appendChild(dur);
+    }
+    if (item.progress && item.duration) {
+      var bar = document.createElement("div");
+      bar.className = "bar";
+      bar.style.width = Math.min(100, Math.round(item.progress / item.duration * 100)) + "%";
+      thumb.appendChild(bar);
+    }
+    var info = document.createElement("div");
+    info.className = "info";
+    var title = document.createElement("div");
+    title.className = "title";
+    title.textContent = item.title || "(无标题)";
+    var sub = document.createElement("div");
+    sub.className = "sub";
+    sub.textContent = [item.author, item.meta].filter(Boolean).join(" · ");
+    info.appendChild(title);
+    info.appendChild(sub);
+    node.appendChild(thumb);
+    node.appendChild(info);
+    node.addEventListener("click", function () { playItem(item); });
+    return node;
+  }
+
+  function note(text) {
+    var node = document.createElement("div");
+    node.className = "note";
+    node.textContent = text;
+    listEl.appendChild(node);
+  }
+
+  function load(reset) {
+    if (reset) {
+      state.seq += 1;
+      state.cursor = "";
+      state.done = false;
+      state.loading = false;
+      listEl.textContent = "";
+    }
+    if (state.loading || state.done) return;
+    state.loading = true;
+    var seq = state.seq;
+    var params = new URLSearchParams({
+      kind: state.kind, cursor: state.cursor || "", q: state.q || "",
+      folder: state.folder || "", bvid: state.bvid || ""
+    });
+    if (state.kind === "related" && !state.bvid) {
+      state.loading = false; state.done = true;
+      note("先播放一个视频才会出现相关推荐");
+      return;
+    }
+    fetchJson("/api/feed?" + params.toString()).then(function (data) {
+      if (seq !== state.seq) return;
+      state.loading = false;
+      if (!data.ok) { state.done = true; showError(data); return; }
+      var items = data.items || [];
+      items.forEach(function (item) { listEl.appendChild(card(item)); });
+      state.cursor = data.next || "";
+      state.done = !data.next;
+      if (!items.length && !state.cursor) note("这里没有内容");
+      if (state.done && items.length) note("已到底部");
+    }).catch(function () {
+      if (seq !== state.seq) return;
+      state.loading = false; state.done = true;
+      toast("本地服务无响应", 3000);
+    });
+  }
+
+  function refreshSession() {
+    fetchJson("/api/session").then(function (data) {
+      if (data.ok && data.state === "ready") meEl.textContent = "已登录：" + (data.uname || "");
+      else meEl.textContent = "未登录：点击视频会提示扫码登录";
+    }).catch(function () { meEl.textContent = ""; });
+  }
+
+  function showLoginPrompt(item) {
+    toastEl.textContent = "B 站会话已失效，需要重新登录。";
+    var btn = document.createElement("button");
+    btn.textContent = "扫码登录";
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      toast("已打开扫码窗口，请在手机上确认…", 0);
+      fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (res.ok) { refreshSession(); toast("登录成功，继续播放…", 1200); playItem(item); }
+          else toast("登录未完成：" + (res.state || "error"), 3000);
+        })
+        .catch(function () { toast("登录请求失败", 3000); });
+    });
+    toastEl.appendChild(btn);
+    toastEl.style.display = "block";
+    clearTimeout(toast._timer);
+  }
+
+  function playItem(item) {
+    toast("正在检查会话并同步 Cookie…", 0);
+    fetch("/api/play", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: item.url })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data.ok && data.state === "ready") {
+        setLastBvid(item.bvid);
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage({ type: "potPlayer.video-click", url: item.url });
+        } else {
+          window.open(item.url, "_blank");
+        }
+        toast("已交给 PotPlayer 播放", 2000);
+        refreshSession();
+      } else if (data.state === "login-required" || data.state === "expired" ||
+                 data.state === "authorization-revoked" || data.state === "pending") {
+        showLoginPrompt(item);
+      } else {
+        toast("未能续期：" + (data.state || "error"), 4000);
+      }
+    }).catch(function () { toast("本地服务无响应", 4000); });
+  }
+
+  function loadFolders() {
+    favRow.hidden = false;
+    favRow.textContent = "";
+    fetchJson("/api/feed?kind=favfolders").then(function (data) {
+      if (!data.ok) { showError(data); return; }
+      folders = data.folders || [];
+      folders.forEach(function (folder, index) {
+        var chip = document.createElement("span");
+        chip.className = "chip" + (index === 0 ? " on" : "");
+        chip.textContent = folder.title + " (" + folder.count + ")";
+        chip.addEventListener("click", function () {
+          Array.prototype.forEach.call(favRow.children, function (c) { c.className = "chip"; });
+          chip.className = "chip on";
+          state.folder = folder.id;
+          load(true);
+        });
+        favRow.appendChild(chip);
+      });
+      if (folders.length) { state.folder = folders[0].id; load(true); }
+      else note("没有收藏夹");
+    }).catch(function () { toast("本地服务无响应", 3000); });
+  }
+
+  tabsEl.addEventListener("click", function (event) {
+    var button = event.target.closest("button[data-kind]");
+    if (!button) return;
+    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) { b.classList.remove("on"); });
+    button.classList.add("on");
+    state.kind = button.getAttribute("data-kind");
+    state.q = "";
+    favRow.hidden = true;
+    if (state.kind === "favorites") { loadFolders(); return; }
+    if (state.kind === "related") state.bvid = lastBvid();
+    load(true);
+  });
+
+  document.getElementById("refresh").addEventListener("click", function () {
+    refreshSession();
+    load(true);
+  });
+
+  searchForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    state.q = qInput.value.trim();
+    if (!state.q) return;
+    Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab"), function (b) { b.classList.remove("on"); });
+    favRow.hidden = true;
+    state.kind = "search";
+    load(true);
+  });
+
+  window.addEventListener("scroll", function () {
+    if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 320) load(false);
+  });
+
+  refreshSession();
+  load(true);
+  setInterval(function () { fetch("/api/ping").catch(function () {}); }, 30000);
+})();
+</script>
+</body>
+</html>
