@@ -681,8 +681,26 @@ class BrowseServerTests(unittest.TestCase):
                        "ns-resize", "biliBrowseNpHeight", "npGrip", "np-grip-bar", "aria-expanded", "suppressClick",
                        "playbtn", ".card.hot .playbtn", "card .thumb, .card .title",
                        "npTabRelated", "npEnsureRelated", "npRelatedRow", "npSearchFor", "np-rel", "np-rel-thumb",
-                       "userExpanded", "biliBrowseNpExpanded", "data-topic", "data-tag", 'data-nptab="related"'):
+                       "userExpanded", "biliBrowseNpExpanded", "data-topic", "data-tag", 'data-nptab="related"',
+                       # settings popover: bigger type scale, wider panel that follows the window, options never wrap
+                       "width: min(27rem, calc(100% - 1rem))", "font-size: 1.08rem", "max-height: calc(100vh - 6.2rem)",
+                       ".plabel { color: #a6abb2; font-size: 1rem; font-weight: 600; white-space: nowrap; }",
+                       ".pcheck { display: flex; align-items: center; gap: .5rem; cursor: pointer; color: #cfd1d4; white-space: nowrap; }",
+                       ".phint { color: #949aa2; font-size: .9rem; line-height: 1.5; }",
+                       "时长范围（分钟，留空不限）", "窗口自动缩放（跟随主窗口）",
+                       "按画幅（高 &gt; 宽）判定；首次开启需逐条查询，稍慢。",
+                       "主窗口移动或缩放时，列表窗口按比例跟随，不超出屏幕。",
+                       "仅通过 PotPlayer（F8）打开列表页时可用。",
+                       "播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。",
+                       "前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。"):
             self.assertIn(needle, text)
+        # the old small-print copy (long sentences, labels that wrapped) is gone
+        for gone in ("留空为不限", "跟随 PotPlayer 主窗口", "竖屏按视频画幅判断",
+                     "开启后，移动 PotPlayer 主窗口或改变其大小时", "列表窗口按比例跟随并保持在显示器工作区内",
+                     "仅在 PotPlayer 中通过 F8 打开列表页时可用（当前由手动启动的本地服务提供",
+                     "「自动播放下一P」：播完当前 P 后接下一 P", "进度按「弹幕请求时刻 + 视频时长」估算",
+                     "同屏密度由本地弹幕服务按行数比例"):
+            self.assertNotIn(gone, text)
         # the related-videos entry lives in the playing panel, not in the header tab bar
         self.assertNotIn('data-kind="related"', text)
         self.assertEqual(text.count('data-nptab="related"'), 1)

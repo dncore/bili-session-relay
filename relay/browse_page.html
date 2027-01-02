@@ -103,20 +103,22 @@
   main.grid2 .sub { font-size: .85rem; }
 
   #panel, #meCard { position: absolute; right: .5rem; top: calc(100% - .1rem); background: var(--panel); border: 1px solid #2f3337; border-radius: .7rem; padding: .7rem .8rem; display: flex; flex-direction: column; gap: .6rem; box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .5); z-index: 20; font-size: .92rem; }
-  #panel { width: 19.5rem; max-height: calc(100vh - 7.8rem); overflow-y: auto; overscroll-behavior: contain; }
+  /* the settings popover is the one place with a larger type scale: it grew wider to match,
+     option labels never wrap, and the explanations are kept to a line or two */
+  #panel { width: min(27rem, calc(100% - 1rem)); padding: .8rem .95rem; gap: .62rem; border-radius: .8rem; font-size: 1.08rem; line-height: 1.45; max-height: calc(100vh - 6.2rem); overflow-y: auto; overscroll-behavior: contain; }
   #meCard { width: 17rem; }
-  .pgroup { display: flex; flex-direction: column; gap: .25rem; }
-  .plabel { color: var(--muted); font-size: .86rem; }
-  .pseg { display: flex; gap: .4rem; }
-  .pseg button { flex: 1; padding: .25rem .5rem; }
+  .pgroup { display: flex; flex-direction: column; gap: .22rem; }
+  .plabel { color: #a6abb2; font-size: 1rem; font-weight: 600; white-space: nowrap; }
+  .pseg { display: flex; gap: .45rem; }
+  .pseg button { flex: 1; padding: .36rem .5rem; white-space: nowrap; }
   .pseg button.on { background: var(--accent); color: #fff; }
-  .prow2 { display: flex; align-items: center; gap: .4rem; }
-  .prow2 input { width: 4.6rem; background: var(--chip); border: 1px solid #33373c; color: var(--text); border-radius: .45rem; padding: .2rem .4rem; font: inherit; }
-  .pcheck { display: flex; align-items: center; gap: .4rem; cursor: pointer; color: #cfd1d4; }
-  .pcheck input { margin: 0; }
+  .prow2 { display: flex; align-items: center; gap: .5rem; }
+  .prow2 input { width: 5.4rem; background: var(--chip); border: 1px solid #33373c; color: var(--text); border-radius: .45rem; padding: .3rem .45rem; font: inherit; }
+  .pcheck { display: flex; align-items: center; gap: .5rem; cursor: pointer; color: #cfd1d4; white-space: nowrap; }
+  .pcheck input { margin: 0; flex: none; width: 1.05rem; height: 1.05rem; accent-color: var(--accent); }
   .pfoot { display: flex; justify-content: space-between; }
-  .pfoot button { padding: .2rem .7rem; }
-  .phint { color: #6f7378; font-size: .82rem; }
+  .pfoot button { padding: .32rem .95rem; }
+  .phint { color: #949aa2; font-size: .9rem; line-height: 1.5; }
 
   .meHead { display: flex; gap: .6rem; align-items: center; min-width: 0; }
   .meHead img { width: 2.6rem; height: 2.6rem; border-radius: 50%; object-fit: cover; background: #2a2d31; flex: none; }
@@ -262,10 +264,10 @@
   .np-loading { color: var(--muted); padding: .5rem 0; font-size: .9rem; }
   .np-loadmore { display: block; width: 100%; margin: .4rem 0 .2rem; padding: .3rem; background: var(--chip); color: #cfd1d4; font-size: .88rem; }
   body.np-on main { padding-bottom: 2.6rem; }
-  .prange { display: flex; align-items: center; gap: .45rem; color: #cfd1d4; font-size: .86rem; }
-  .prange > span:first-child { flex: none; width: 4.6rem; color: var(--muted); }
+  .prange { display: flex; align-items: center; gap: .5rem; color: #cfd1d4; font-size: 1.02rem; }
+  .prange > span:first-child { flex: none; width: 5.2rem; color: var(--muted); white-space: nowrap; }
   .prange input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); margin: 0; }
-  .prange .pval { flex: none; width: 2.6rem; text-align: right; color: #b9bdc3; font-variant-numeric: tabular-nums; }
+  .prange .pval { flex: none; width: 3.1rem; text-align: right; color: #b9bdc3; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -308,7 +310,7 @@
       </div>
     </div>
     <div class="pgroup">
-      <div class="plabel">时长范围（分钟，留空为不限）</div>
+      <div class="plabel">时长范围（分钟，留空不限）</div>
       <div class="prow2">
         <input type="number" id="minDur" min="0" step="1" placeholder="最短" inputmode="numeric">
         <span>–</span>
@@ -317,11 +319,11 @@
     </div>
     <div class="pgroup">
       <label class="pcheck"><input type="checkbox" id="hideVertical"> 隐藏竖屏视频</label>
-      <div class="phint">竖屏按视频画幅判断（高 &gt; 宽），需要逐条向 B 站查询，首次开启会稍慢。</div>
+      <div class="phint">按画幅（高 &gt; 宽）判定；首次开启需逐条查询，稍慢。</div>
     </div>
     <div class="pgroup">
-      <label class="pcheck"><input type="checkbox" id="autoScale"> 窗口自动缩放（跟随 PotPlayer 主窗口）</label>
-      <div class="phint" id="autoScaleHint">开启后，移动 PotPlayer 主窗口或改变其大小时，列表窗口按比例跟随并保持在显示器工作区内。</div>
+      <label class="pcheck"><input type="checkbox" id="autoScale"> 窗口自动缩放（跟随主窗口）</label>
+      <div class="phint" id="autoScaleHint">主窗口移动或缩放时，列表窗口按比例跟随，不超出屏幕。</div>
     </div>
     <div class="pgroup">
       <div class="plabel">视频 · 播放完后</div>
@@ -329,7 +331,7 @@
         <button type="button" data-ended="pause">暂停</button>
         <button type="button" data-ended="next">自动播放下一P</button>
       </div>
-      <div class="phint" id="onEndedHint">「自动播放下一P」：播完当前 P 后接下一 P；没有下一 P 时接当前列表的下一个视频。进度按「弹幕请求时刻 + 视频时长」估算（需启用弹幕；暂停或拖动进度可能失准）。</div>
+      <div class="phint" id="onEndedHint">播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。</div>
     </div>
     <div class="pgroup">
       <div class="plabel">弹幕</div>
@@ -339,7 +341,7 @@
       <div class="prange"><span>显示区域</span><input type="range" id="dmArea" min="25" max="100" step="5"><span class="pval" id="dmAreaVal"></span></div>
       <div class="prange"><span>停留时间</span><input type="range" id="dmStay" min="3" max="20" step="1"><span class="pval" id="dmStayVal"></span></div>
       <div class="prange"><span>同屏密度</span><input type="range" id="dmDensity" min="20" max="100" step="5"><span class="pval" id="dmDensityVal"></span></div>
-      <div class="phint" id="dmHint">字号 / 不透明度 / 显示区域（占屏幕高度）/ 停留时间写入 PotPlayer 的 Bilibili_Config.json，下一次播放生效；同屏密度由本地弹幕服务按行数比例实时控制（越小同屏弹幕越少）。</div>
+      <div class="phint" id="dmHint">前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。</div>
     </div>
     <div class="pfoot">
       <button type="button" id="resetPrefs">恢复默认</button>
@@ -527,8 +529,8 @@
     autoScaleInput.checked = windowApi.available && !!prefs.autoScale;
     autoScaleInput.disabled = !windowApi.available;
     autoScaleHint.textContent = windowApi.available
-      ? "开启后，移动 PotPlayer 主窗口或改变其大小时，列表窗口按比例跟随并保持在显示器工作区内。"
-      : "仅在 PotPlayer 中通过 F8 打开列表页时可用（当前由手动启动的本地服务提供，未启用窗口跟随）。";
+      ? "主窗口移动或缩放时，列表窗口按比例跟随，不超出屏幕。"
+      : "仅通过 PotPlayer（F8）打开列表页时可用。";
     settingsBtn.classList.toggle("has-filter", filtersActive());
   }
 
@@ -2036,8 +2038,8 @@
     range(dmStay, dmStayVal, st, st + "s");
     range(dmDensity, dmDensityVal, de, de + "%");
     dmHint.textContent = settingsApi.available
-      ? "字号 / 不透明度 / 显示区域（占屏幕高度）/ 停留时间写入 PotPlayer 的 Bilibili_Config.json，下一次播放生效；同屏密度由本地弹幕服务按行数比例控制，越小同屏弹幕越少。"
-      : "当前本地服务不提供这些设置（服务未更新或未找到 Bilibili_Config.json）。";
+      ? "前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。"
+      : "当前本地服务不提供这些设置。";
   }
   var settingsTimer = 0, settingsPending = null;
   function mergeSettings(current, partial) {
