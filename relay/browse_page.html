@@ -165,8 +165,9 @@
   }
 
   /* ----- playing-now drawer (single instance: #np exists once in the markup) ----- */
+  /* expanded height is exactly half of the viewport (50vh); collapsed: only the grip bar remains */
   #np { position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; display: flex; flex-direction: column;
-        height: clamp(14rem, 46vh, 26rem); max-height: 78vh; background: #1b1d20; border-top: 1px solid #2f3337;
+        height: 50vh; background: #1b1d20; border-top: 1px solid #2f3337;
         border-radius: .9rem .9rem 0 0; box-shadow: 0 -.5rem 1.4rem rgba(0, 0, 0, .5);
         transform: translateY(100%); transition: transform .34s cubic-bezier(.22, 1.25, .36, 1); will-change: transform; }
   #np.collapsed { transform: translateY(calc(100% - 1.6rem)); }
@@ -201,6 +202,13 @@
   .np-page-row.on .np-page-idx { color: var(--accent); }
   .np-page-part { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .np-page-dur { flex: none; color: var(--muted); font-size: .86rem; }
+  /* pages tab: a collapsible list; when collapsed only the currently playing page is shown */
+  .np-pages-toggle { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left; background: #23262b; color: var(--text); padding: .4rem .45rem; border-radius: .45rem; }
+  .np-pages-toggle:hover { background: #2a2e34; }
+  .np-pages-toggle .np-page-idx { color: var(--accent); }
+  .np-caret { flex: none; width: 1.1rem; text-align: center; color: var(--muted); font-size: .82rem; transition: transform .2s ease; }
+  .np-pages.open .np-caret { transform: rotate(180deg); color: var(--accent); }
+  .np-pages-list { margin: .3rem 0 0; padding: .15rem .15rem .1rem; background: #212429; border-radius: .45rem; display: flex; flex-direction: column; gap: .08rem; }
   .np-cmt { display: flex; gap: .5rem; padding: .38rem .1rem; border-top: 1px solid #26292e; }
   .np-cmt:first-child { border-top: 0; }
   .np-face { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; object-fit: cover; background: #2a2d31; }
@@ -338,7 +346,7 @@
     </div>
     <div class="np-tabs" id="npTabs">
       <button type="button" data-nptab="info" class="on">简介</button>
-      <button type="button" data-nptab="pages" id="npTabPages">分P</button>
+      <button type="button" data-nptab="pages" id="npTabPages" hidden>分P</button>
       <button type="button" data-nptab="comments" id="npTabComments">评论</button>
       <span class="np-sort" id="npSort" hidden>
         <button type="button" data-npsort="hot" class="on">最热</button>
@@ -590,12 +598,12 @@
   var PULL = {
     max: 96,       // furthest the indicator can travel (px)
     scale: 240,    // resistance: travel = max * (1 - e^(-raw / scale))
-    trigger: 300,  // raw wheel distance while pinned at the top ...
-    events: 4,     // ... across at least this many wheel events ...
-    dwell: 300,    // ... and the gesture must have lasted this long (ms)
-    gap: 220,      // a pause longer than this ends the gesture
+    trigger: 140,  // raw wheel distance while pinned at the top (about one wheel notch or two) ...
+    events: 2,     // ... across at least this many wheel events ...
+    dwell: 80,     // ... and the gesture must have lasted this long (ms) - a single flick cannot fire
+    gap: 300,      // a pause longer than this ends the gesture
     hold: 46,      // indicator resting offset while a refresh runs
-    ready: 68      // travel shown as "ready" (== trigger)
+    ready: 68      // travel shown as "ready"
   };
   var pull = { state: "idle", raw: 0, events: 0, start: 0, last: 0, value: 0, timer: 0 };
 
@@ -659,6 +667,22 @@
   window.addEventListener("wheel", function (ev) {
     if (ev.ctrlKey || ev.defaultPrevented) return;
     var t = ev.target;
+    if (t && t.closest && t.closest("#np") && np.el && np.state === "peek") {
+      // Wheel inside the open playing panel: scroll the panel's own pane and nothing else.
+      // Handing the event back to the browser is not enough: over the panel header / tabs
+      // (or a pane that fits) there is no scrollable target inside #np, so the native
+      // chain would scroll the video list behind it (and could trigger pull-to-refresh).
+      var step = ev.deltaY;
+      if (ev.deltaMode === 1) step *= 32;
+      else if (ev.deltaMode === 2) step *= window.innerHeight;
+      ev.preventDefault();
+      var pane = document.getElementById("npPane");
+      if (pane && step) {
+        var room = pane.scrollHeight - pane.clientHeight;
+        if (room > 0) pane.scrollTop = Math.max(0, Math.min(room, pane.scrollTop + step));
+      }
+      return;
+    }
     if (t && t.closest && t.closest("#login,#panel,#meCard")) return;
     var delta = ev.deltaY;
     if (ev.deltaMode === 1) delta *= 32;
@@ -1245,7 +1269,7 @@
   // One #np element lives in the markup; this object only ever re-renders it.
   var np = {
     el: null, handle: null, title: null, meta: null, tabs: null, pane: null, sortBox: null,
-    state: "closed", tab: "info", lastTab: "", bvid: "", page: 1, openedAt: 0,
+    state: "closed", tab: "info", lastTab: "", bvid: "", page: 1, pagesOpen: false,
     video: null, videoError: "", videoLoading: false,
     comments: null, replies: {}, token: 0
   };
@@ -1278,11 +1302,7 @@
     np.state = state;
     np.el.classList.toggle("peek", state === "peek");
     np.el.classList.toggle("collapsed", state === "collapsed");
-    if (state === "peek") np.openedAt = Date.now();
     document.body.classList.toggle("np-on", state !== "closed");
-  }
-  function npCollapse() {
-    if (np.state === "peek") npSetState("collapsed");
   }
   function npToggle() {
     if (!np.bvid) return;
@@ -1301,7 +1321,7 @@
     np.page = page;
     if (changed) {
       np.video = null; np.videoError = ""; np.videoLoading = false;
-      np.comments = null; np.replies = {}; np.tab = "info"; np.lastTab = "";
+      np.comments = null; np.replies = {}; np.tab = "info"; np.lastTab = ""; np.pagesOpen = false;
       npLoadVideo();
     }
     npSetState("peek");
@@ -1345,10 +1365,11 @@
     np.meta.textContent = v ? npMetaText(v) : "";
     var pages = (v && v.pages) ? v.pages.length : 0;
     var total = (v && v.stat && v.stat.reply) ? v.stat.reply : 0;
+    if (pages <= 1 && np.tab === "pages") np.tab = "info";   // a single-page video has no pages tab
     Array.prototype.forEach.call(np.tabs.querySelectorAll("button[data-nptab]"), function (b) {
       var tab = b.getAttribute("data-nptab");
       b.classList.toggle("on", tab === np.tab);
-      if (tab === "pages") b.textContent = pages > 1 ? ("分P " + pages) : "分P";
+      if (tab === "pages") { b.hidden = pages <= 1; b.textContent = "分P " + pages; }
       if (tab === "comments") b.textContent = total ? ("评论 " + fmtCount(total)) : "评论";
     });
     np.sortBox.hidden = np.tab !== "comments";
@@ -1398,18 +1419,52 @@
       pane.appendChild(row2);
     }
   }
+  function npFindPage(pages, pageNo) {
+    for (var i = 0; i < pages.length; i++) if (pages[i].page === pageNo) return pages[i];
+    return pages[0] || null;
+  }
+  function npPageRow(pg, current, onPick) {
+    var row = npEl("button", "np-page-row" + (current ? " on" : ""));
+    row.type = "button";
+    row.setAttribute("data-page", String(pg.page));
+    row.appendChild(npEl("span", "np-page-idx", "P" + pg.page + (current ? " ▶" : "")));
+    row.appendChild(npEl("span", "np-page-part", pg.part || ("第 " + pg.page + " P")));
+    row.appendChild(npEl("span", "np-page-dur", fmtDur(pg.duration)));
+    row.addEventListener("click", onPick);
+    return row;
+  }
+  // Pages tab: a collapsible list. Collapsed it shows only the page that is playing;
+  // the toggle expands the full list (np.pagesOpen) to pick another page.
   function npRenderPages(pane) {
     var pages = np.video.pages || [];
-    pages.forEach(function (pg) {
-      var row = npEl("button", "np-page-row" + (pg.page === np.page ? " on" : ""));
-      row.setAttribute("data-page", String(pg.page));
-      row.appendChild(npEl("span", "np-page-idx", "P" + pg.page + (pg.page === np.page ? " ▶" : "")));
-      row.appendChild(npEl("span", "np-page-part", pg.part || ("第 " + pg.page + " P")));
-      row.appendChild(npEl("span", "np-page-dur", fmtDur(pg.duration)));
-      row.addEventListener("click", function () { npPlayPage(pg.page); });
-      pane.appendChild(row);
-    });
-    if (!pages.length) pane.appendChild(npEl("div", "np-empty", "没有分P信息。"));
+    if (pages.length <= 1) {
+      pane.appendChild(npEl("div", "np-empty", "这个视频没有分P。"));
+      return;
+    }
+    var cur = npFindPage(pages, np.page) || pages[0];
+    var wrap = npEl("div", "np-pages" + (np.pagesOpen ? " open" : ""));
+    wrap.setAttribute("data-open", np.pagesOpen ? "1" : "0");
+    var toggle = npPageRow(cur, true, function () { np.pagesOpen = !np.pagesOpen; npRender(); });
+    toggle.className = "np-pages-toggle";
+    toggle.setAttribute("data-current-page", String(cur.page));
+    toggle.setAttribute("aria-expanded", np.pagesOpen ? "true" : "false");
+    toggle.title = np.pagesOpen ? "收起分P列表" : "展开全部分P";
+    var caret = npEl("span", "np-caret", "▾");
+    caret.setAttribute("aria-hidden", "true");
+    toggle.appendChild(caret);
+    wrap.appendChild(toggle);
+    if (np.pagesOpen) {
+      var list = npEl("div", "np-pages-list");
+      pages.forEach(function (pg) {
+        list.appendChild(npPageRow(pg, pg.page === cur.page, function () {
+          np.pagesOpen = false;
+          if (pg.page === np.page) { npRender(); return; }
+          npPlayPage(pg.page);
+        }));
+      });
+      wrap.appendChild(list);
+    }
+    pane.appendChild(wrap);
   }
   function npPlayPage(page) {
     if (!np.bvid) return;
@@ -1980,8 +2035,7 @@
     }, 200);
   });
   window.addEventListener("scroll", function () {
-    // scrolling the video list tucks the playing panel away (not right after it opened)
-    if (np.state === "peek" && Date.now() - np.openedAt > 300) npCollapse();
+    // the playing panel is collapsed only by its handle (or the toggle), never by list scrolling
     if (!current) return;
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320) load(current, false);
   }, { passive: true });

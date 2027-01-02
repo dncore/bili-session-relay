@@ -673,7 +673,9 @@ class BrowseServerTests(unittest.TestCase):
                        "clearSkeleton", "autoScale", "/api/window",
                        "npHandle", "np-grip", "npPane", "npSort", "nextPlaybackTarget",
                        "segOnEnded", "dmFontSize", "dmDensity", "/api/settings",
-                       "ICON_REV", "refreshSkeleton", "linear-gradient(to top"):
+                       "ICON_REV", "refreshSkeleton", "linear-gradient(to top",
+                       "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 50vh;",
+                       "trigger: 140", "events: 2", "dwell: 80"):
             self.assertIn(needle, text)
         # the playing-now drawer exists exactly once in the markup (singleton)
         self.assertEqual(text.count('id="np"'), 1)
