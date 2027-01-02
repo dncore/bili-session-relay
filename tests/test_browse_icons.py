@@ -20,6 +20,42 @@ class IconTests(unittest.TestCase):
             self.assertIn("</svg>", svg, name)
         self.assertIsNone(icons.glyph("nope"))
 
+    def test_dynamic_glyph_is_the_outlined_four_blade_pinwheel(self):
+        # Traced from the reference drawing: four "D" shapes (a diameter from
+        # the centre plus a semicircular arc) turned a quarter each, drawn as
+        # strokes only (no fills), so it renders through the CSS mask.
+        import re
+        import xml.etree.ElementTree as ET
+        svg = icons.glyph("dynamic")
+        root = ET.fromstring(svg)
+        ns = "{http://www.w3.org/2000/svg}"
+        self.assertEqual(root.tag, ns + "svg")
+        self.assertEqual(root.get("viewBox"), "0 0 24 24")
+        self.assertEqual(root.get("fill"), "none")
+        self.assertEqual(root.get("stroke"), "#000")
+        self.assertEqual(root.get("stroke-linecap"), "round")
+        self.assertEqual(root.get("stroke-linejoin"), "round")
+        stroke = float(root.get("stroke-width"))
+        self.assertTrue(1.3 <= stroke <= 1.7, stroke)
+        self.assertNotIn("fill-rule", svg)                 # no filled even-odd blades any more
+        paths = root.findall(ns + "path")
+        self.assertEqual(len(paths), 1)
+        d = paths[0].get("d")
+        blades = re.findall(r"M[^M]+", d)
+        self.assertEqual(len(blades), 4, d)                # four blades, one sub-path each
+        for blade in blades:
+            self.assertTrue(blade.startswith("M12 12"), blade)   # every blade starts at the centre
+            arcs = re.findall(r"A([0-9.]+) ([0-9.]+) 0 0 1 12 12", blade)
+            self.assertEqual(len(arcs), 1, blade)                 # one semicircle back to the centre
+            self.assertEqual(arcs[0][0], arcs[0][1], blade)
+            self.assertAlmostEqual(float(arcs[0][0]), 4.99, places=2)   # radius = half the blade length
+            self.assertTrue(blade.endswith("12 12"), blade)
+        # quarter turns: the four blades point up, right, down and left
+        self.assertTrue(any("V2.02" in b for b in blades))
+        self.assertTrue(any("H21.98" in b for b in blades))
+        self.assertTrue(any("V21.98" in b for b in blades))
+        self.assertTrue(any("H2.02" in b for b in blades))
+
     def test_brand_icon_downloads_once_and_is_cached(self):
         with tempfile.TemporaryDirectory() as tmp:
             calls = []
