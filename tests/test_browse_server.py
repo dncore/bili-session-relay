@@ -676,7 +676,8 @@ class BrowseServerTests(unittest.TestCase):
                        "npHandle", "np-grip", "npPane", "npSort", "nextPlaybackTarget",
                        "segOnEnded", "dmFontSize", "dmDensity", "/api/settings",
                        "ICON_REV", "refreshSkeleton", "linear-gradient(to top",
-                       "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 50vh;",
+                       "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 33.333vh;",
+                       "NP_HEIGHT_DEFAULT", "npDragStart", "npScrollBy", "ns-resize", "biliBrowseNpHeight", "npSmoothStep",
                        "trigger: 140", "events: 2", "dwell: 80",
                        "正在确认会话…", "会话已续期并同步 Cookie", 'data.sync === "updated"'):
             self.assertIn(needle, text)
