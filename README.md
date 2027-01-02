@@ -8,6 +8,51 @@
 - 不读取、不修改你日常 Chrome 的 Cookie：专用会话在独立的 Chrome 配置里。
 - 不包含上游解析器代码（净室实现，见 [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md)）。
 
+## 最短上手（先看这里）
+
+**第 0 步（只需做一次，约 1 分钟）：把解析插件放进 PotPlayer。** 没有它 PotPlayer 认不出 B 站链接，后面的登录也无处写 Cookie。
+
+1. 拿到插件文件（fork 版，修了「启动慢 / 只有画面没声音」和「改完 Cookie 要重启」）：`git clone https://github.com/dncore/BilibiliPotPlayer.git`，或在 GitHub 页面下载 ZIP。用得到的在 `Media\PlayParse\`：`MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico`、`Bilibili_Config.json`。
+2. 把这三个文件复制到 `%ProgramFiles%\DAUM\PotPlayer\Extension\Media\PlayParse\`（典型是 `C:\Program Files\DAUM\PotPlayer\...`，装在别处就换成你的路径）。
+3. 打开 PotPlayer → `F5` → 扩展功能 → 媒体播放列表/项目 → `Bilibili` → 账户设置 → 配置文件路径填上一步那个 `Bilibili_Config.json` 的完整路径 → 确定。
+
+**第 1 步：打开 PowerShell，把下面整段复制进去跑。**（`python` 不认就换成 `py -3`。）
+
+```powershell
+cd $HOME\github                                              # 或任何你放代码的目录
+git clone https://github.com/dncore/bili-session-relay.git
+cd bili-session-relay
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m relay.cli login               # 手机哔哩哔哩 App 扫小窗里的二维码并确认
+.\.venv\Scripts\python.exe -m relay.cli install-handler     # 让 potplayer:// 走本项目
+# —— 下面两条是可选的，想要哪个跑哪个 ——
+.\.venv\Scripts\python.exe -m relay.cli install-danmaku     # 本地弹幕 / CC 字幕
+.\.venv\Scripts\python.exe -m relay.cli install-browser     # PotPlayer 里按 F8 的内置 B 站列表页
+```
+
+跑完记得：**Chrome 如果一直开着，完全退出重开一次**（协议入口是启动时读的）；**PotPlayer 开着的话也重启一次**（`install-danmaku` / `install-browser` 改了它的配置）。
+
+**第 2 步：验证。** 打开任意 B 站视频页，点原来的 **PotPlayer 悬浮按钮** → 等几秒 PotPlayer 自动打开并播放（有弹幕的话 **Alt+H** 开关）；或者直接在 PotPlayer 里按 **F8**，看到 B 站列表页就对了。也可以跑 `.\.venv\Scripts\python.exe -m relay.cli status`，看到 `"state": "authenticated"` 即会话正常。
+
+### 只要最短的那条路
+
+| 你的目标 | 要跑的步骤 |
+| --- | --- |
+| 只想让 Cookie 不过期（继续用原来的油猴按钮） | `login` → `install-handler`：2 条命令 + 扫一次码 |
+| 再加本地弹幕 | 多跑一条 `install-danmaku` |
+| 再要 PotPlayer 里按 F8 的 B 站列表页（首页 / 动态 / 收藏 / 历史 / 搜索，播放后的面板里有简介 / 分P / 评论 / 相关） | 多跑一条 `install-browser` |
+
+只用 F8 列表页、不在网页上点按钮的话，Chrome 里可以不装 Tampermonkey 脚本；不想要弹幕可以不跑 `install-danmaku`。
+
+### 第一次最容易卡住的三处
+
+- **点了按钮没反应 / 还是老样子** → Chrome 或 PotPlayer 一直开着没重启（见上）。
+- **`python` 不认** → 装 Python 3.9+ 并勾选 "Add python.exe to PATH"，或把命令里的 `python` 换成 `py -3`（`.venv\Scripts\python.exe` 那部分不变）。
+- **Chrome / PotPlayer 不在默认位置** → 设环境变量 `BILI_BROWSER_PATH`（chrome.exe）、`BILI_POTPLAYER_EXE`（PotPlayerMini64.exe）、`BILI_POTPLAYER_CONFIG`（Bilibili_Config.json）。
+
+每一步的说明、输出示例与可选项见下面的 [前置条件](#前置条件) 与 [快速上手](#快速上手)；出问题先看 [故障排查](#故障排查)。
+
 ## 它解决什么问题
 
 上游插件配合 [Greasy Fork 上的油猴脚本](https://greasyfork.org/zh-CN/scripts/461800-bilibilipotplayer) 已经能做到「B 站网页点按钮 → PotPlayer 播放」，但有两处长期痛点：
@@ -21,6 +66,133 @@
 - **会话彻底失效时**弹一个小二维码窗口就地重登（后台无头 Chrome 加载官方登录页，小窗只显示官方二维码）；
 - 给 PotPlayer 加了**内置 B 站列表页**（`install-browser`）：在播放器里按 F8 就能逛首页 / 动态 / 收藏 / 历史 / 搜索（「相关视频」在播放面板的「相关」页签里），点开同样先续期再播放；
 - fork 的解析插件做了两处修复：**CDN 请求的 Referer 头**（解决启动慢 / 只有画面没声音）和**配置热重载**（续期后的 Cookie 不必重启 PotPlayer）。
+
+## 前置条件
+
+需要：**Windows 10/11**、**PotPlayer**、**Google Chrome**（用系统装好的 Chrome，不需要 `playwright install`）、**Python 3.9+**（建议官网版，自带 Tkinter；缺 Tk 时会自动回退到可见 Chrome 窗口）。想在 B 站网页上点悬浮按钮，还要 Chrome 里装了 Tampermonkey 和原版 [Greasy Fork 脚本](https://greasyfork.org/zh-CN/scripts/461800-bilibilipotplayer)。
+
+**必须做的一步：装解析插件（约 1 分钟）。** `login` 要把 Cookie 写进 `Bilibili_Config.json`，所以先让 PotPlayer 有这个文件、并在 PotPlayer 里登记它的路径：
+
+1. 下载插件（fork 版）：`git clone https://github.com/dncore/BilibiliPotPlayer.git`，或在 GitHub 页面 Download ZIP（上游原版是 [chen310/BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer)）。
+2. 复制 `Media\PlayParse\` 里的 `MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico`、`Bilibili_Config.json` 到 `%ProgramFiles%\DAUM\PotPlayer\Extension\Media\PlayParse\`（PotPlayer 不在默认目录就换成实际安装目录）。
+3. 打开 PotPlayer → `F5` → 扩展功能 → 媒体播放列表/项目 → `Bilibili` → 账户设置 → 配置文件路径填 `Bilibili_Config.json` 的完整路径（如 `C:\Program Files\DAUM\PotPlayer\Extension\Media\PlayParse\Bilibili_Config.json`）→ 确定。
+4. （可选）`Media\UrlList\` 的 `MediaUrlList - Bilibili.as`、`MediaUrlList - Bilibili.ico` 复制到 `Extension\Media\UrlList\`，之后 PotPlayer 里按 `Ctrl+U` 的地址列表也会多出 B 站常用链接。
+
+> fork 的 `Bilibili_Config.json` 里 `danmaku.enable` 默认是 `true`、`server` 指向上游一个旧地址。跑过 `install-danmaku` 后 `server` 会改成 `http://127.0.0.1:47291`（本地弹幕服务）；不打算用弹幕的话建议跑一下 `install-danmaku` 或把 `enable` 改成 `false`，免得 PotPlayer 去请求那个多半已失效的旧地址。
+
+## 快速上手
+
+这里逐步说明每一步在做什么、成功长什么样（只想照抄命令的话，最上面「最短上手」那一段就是完整命令）。以下命令都在仓库根目录的 PowerShell 中运行。
+
+### 1. 获取代码
+
+```powershell
+cd $HOME\github
+git clone https://github.com/dncore/bili-session-relay.git
+cd bili-session-relay
+```
+
+### 2. 创建环境并安装依赖
+
+```powershell
+python --version
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+### 3. 首次登录专用 B 站会话
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli login
+```
+
+- 默认弹出一个小型二维码窗口：后台专用无头 Chrome 打开 B 站官方登录页，小窗只显示官方二维码。
+- 用手机 **哔哩哔哩 App** 扫码并在手机上确认登录；成功后小窗自动关闭，会话加密保存并同步到 `Bilibili_Config.json`。
+- 需要可见的专用 Chrome 窗口：`login --browser-window`。
+- 专用配置里已有有效会话时，`login` 会直接复用，不弹窗。
+
+成功输出示例：
+
+```json
+{"exit": 0, "state": "ready", "generation": 0, "sync": "updated"}
+```
+
+### 4. 安装当前用户的 `potplayer://` 协议入口
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli install-handler
+```
+
+只写当前用户注册表，并备份原有的用户级覆盖，不需要管理员权限。确认入口指向本仓库：
+
+```powershell
+Get-ItemProperty 'HKCU:\Software\Classes\potplayer\shell\open\command'
+```
+
+### 5. 启用本地弹幕（可选）
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli install-danmaku
+```
+
+- 只把 `Bilibili_Config.json` 的 `danmaku.enable` 设为 `true`、`danmaku.server` 指向 `http://127.0.0.1:47291`，其它设置（含 Cookie、字体、字号等）保持原样；改前自动备份到 `%LOCALAPPDATA%\BiliSessionRelay\backups\`。
+- 如 PotPlayer 已经打开，请重启它使配置生效。不需要弹幕可跳过；之后可随时 `uninstall-danmaku` 恢复原设置。
+
+### 6. 安装 PotPlayer 内置 B 站列表页（可选）
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli install-browser
+```
+
+- 复制 `potplayer/` 的扩展到 PotPlayer 的 `Extension\Media\PlayParse`，写 `Bilibili Browser.json`，在 HKCU 启用扩展，并把列表窗口地址（`Positions\CastListNavUrl`）指向 `http://127.0.0.1:47292/`。
+- 原值（扩展列表、CastListNavUrl）记录在 `%LOCALAPPDATA%\BiliSessionRelay\browser-plugin.json`，`uninstall-browser` 会完整还原。
+- **重启 PotPlayer** 后按 **F8** 打开「直播/VOD 列表」即可看到列表页。
+
+### 7. 开始使用
+
+1. 如果 Chrome 一直没开，先完全退出并重新打开 Chrome，让它识别新的协议入口。
+2. 打开任意 B 站视频页面，点击原来的 **PotPlayer 悬浮按钮**；或直接在 PotPlayer 里按 **F8** 从列表页点视频。
+3. 等待几秒（会话检查、Cookie 同步、本地弹幕助手启动），PotPlayer 会自动打开视频，弹幕随视频显示（原版插件默认 **Alt+H** 显示 / 隐藏）。
+
+> 如果 PotPlayer 之前一直开着，上游插件可能仍在使用启动时读取的配置。通过浏览器按钮触发时本工具会自动关闭旧 PotPlayer 实例并用新配置重新启动；从列表页点播放时因为解析插件会热重载配置，无需重启。
+
+## 日常使用
+
+- **正常播放**：B 站页面点 PotPlayer 按钮，或在 F8 列表页点卡片，无需手动运行命令。
+- **会话失效时**：浏览器按钮路径会弹出「需要重新登录」→ 选「是」→ 小型二维码窗口 → 手机扫码并确认 → 自动继续播放；**列表页（F8）则直接在页面里显示登录二维码**，手机确认后页面自动刷新进入登录态，再点一次视频即可。已登录时点右上角头像 → 退出登录（二次确认）可主动清掉本机保存的会话。
+- **手动查看状态**：
+
+```powershell
+.\.venv\Scripts\python.exe -m relay.cli status
+```
+
+正常应包含 `"state": "authenticated"`、`"token_present": true`、`"cookie_present": true`。
+
+- **查看运行记录**（只记录状态，不含 URL、Cookie 或令牌）：
+
+```powershell
+Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log" -Tail 10
+```
+
+正常播放应看到 `"state": "ready"`、`"launched": true`；启用弹幕后还有 `"danmaku": "started"`。
+
+## 常用命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `relay.cli login` | 登录专用会话；默认小型二维码窗口 |
+| `relay.cli login --browser-window` | 使用可见的专用 Chrome 窗口登录 |
+| `relay.cli login --relogin` | 显式重新扫码（先备份旧加密存档） |
+| `relay.cli status` | 查看专用会话登录状态 |
+| `relay.cli maintain` | 手动执行一次检查 / 续期 / 同步（正常播放时已自动执行） |
+| `relay.cli export` | 只重新导出已确认的 Cookie 到配置 |
+| `relay.cli install-handler` / `uninstall-handler` | 安装 / 恢复用户级 `potplayer://` 协议入口 |
+| `relay.cli install-danmaku` / `uninstall-danmaku` | 启用 / 恢复本地弹幕配置（不改 Cookie） |
+| `relay.cli install-browser` / `uninstall-browser` | 安装 / 卸载 PotPlayer 内置 B 站列表页 |
+| `relay.cli danmaku-serve` | 手动启动本地弹幕服务（直接 `Ctrl+U` 播放时用；空闲自动退出） |
+| `relay.cli browse-serve` | 手动启动本地列表页服务（默认 `http://127.0.0.1:47292/`；空闲自动退出） |
+
+常用参数：`--config <Bilibili_Config.json 路径>`、`--base <隔离数据目录>`、`--no-sync`、`--port <端口>`、`--browse-port <端口>`、`--watch-process <进程映像名>`、`--idle-timeout` / `--max-lifetime`。`maintain` / `export` / `*-serve` 仅用于诊断或手动场景，**不需要设置为计划任务**。
 
 ## 功能一览
 
@@ -50,6 +222,111 @@
 | 播放确认 | 列表页 pending 反馈 | 页面轮询 `/api/play-status`，等到 PotPlayer 真的开始播放才显示「PotPlayer 已开始播放」 |
 | 诊断 | `tools/potplayer_probe.ps1` | 在独立不可见桌面起临时实例，按秒记录音频会话 / IO / 连接（不碰正在用的窗口） |
 | 解析插件修复 | fork 仓库 | Referer 尾斜杠 + 镜像节点优先；配置变更热重载 |
+
+## 数据存放位置与隐私
+
+全部位于当前用户目录 `%LOCALAPPDATA%\BiliSessionRelay\`：
+
+| 路径 | 内容 |
+| --- | --- |
+| `credentials.vault` | 当前 Windows 用户 DPAPI 加密的会话存档（Cookie 快照、refresh token、pending 状态等） |
+| `chromium\` | 专用 Chrome 配置（独立 Cookie / localStorage），与日常 Chrome 隔离 |
+| `backups\` | 首次同步前的配置备份、弹幕配置备份、重新登录 / 退出登录前的加密存档备份（`credentials.vault.before-logout-*.bin`、`Bilibili_Config.before-logout.json`） |
+| `cache\danmaku\` | 弹幕 XML 缓存（默认 6 小时） |
+| `cache\icons\bili.ico` | B 站 favicon 的本地缓存（列表页页头小图标；离线时回退内置图形） |
+| `state\danmaku-playback.json` | 最近一次弹幕字幕请求的时间戳（列表页据此确认「已开始播放」） |
+| `state\browse-window.json` | 列表窗口最后一次稳定矩形的兜底记录 |
+| `state\vertical-cache.json` | 竖屏判定缓存（bvid → true / false） |
+| `logs\on-demand.log` | 状态摘要日志，不含 URL、Cookie 或令牌 |
+| `protocol-handler.json` | 用户级协议入口安装信息及还原依据 |
+| `browser-plugin.json` | 列表页扩展安装信息（扩展列表、CastListNavUrl 的原值） |
+| `state\browse-prefs.json` | 列表页的设置：`onEnded`（pause / next）与 `density`（同屏弹幕密度，0.2–1.0） |
+| `backups\Bilibili_Config.before-style.json` | 第一次从设置面板修改弹幕样式前的配置备份 |
+
+上游插件要求 `Bilibili_Config.json` 以明文保存 Cookie，这是本地敏感文件；仓库、日志和 README 均不包含真实凭证。请勿分享自己的配置或数据目录。
+
+## 故障排查
+
+| 现象 | 处理 |
+| --- | --- |
+| 点击按钮后直接打开 PotPlayer，没有几秒检查延迟 | 检查是否已执行 `install-handler`、注册表是否指向本仓库；完全退出并重开 Chrome。 |
+| 弹出「需要重新登录」 | 点「是」，在小型二维码窗口用手机哔哩哔哩 App 扫码并确认；小窗无二维码时点「打开浏览器窗口」。 |
+| 小窗一直显示「正在获取二维码…」 | 点「打开浏览器窗口」，或运行 `relay.cli login --browser-window`。 |
+| 手机扫码后长时间没反应 | 确认已在手机 App 中点击确认登录；过期后点「刷新二维码」。 |
+| 弹幕不显示 | 确认执行过 `install-danmaku`，`Bilibili_Config.json` 中 `danmaku.enable=true`、`server=http://127.0.0.1:47291`；完全重启 PotPlayer。查看日志是否有 `"danmaku": "started"`。直接按 `Ctrl+U` 播放时需先手动运行 `relay.cli danmaku-serve`。 |
+| 播放一个 B 站视频时又点另一个，卡住 / 「服务器已关闭或地址错误」 | 新版本已修复：每次点击先让旧 PotPlayer 实例正常关闭，再用 `/new` 启动新实例并传入解包后的真实 URL；旧版本留下的错误弹窗下一次点击也会清理。仍异常时看日志是否 `"exit": 0`、`"launched": true`。 |
+| PotPlayer 已打开但提示未登录 | 通过浏览器按钮触发时会自动重启 PotPlayer；从列表页播放时配置会热重载。若仍提示，完全退出 PotPlayer 后再试一次。 |
+| 长时间没播放，之后提示失效 | 按需模式不做后台保活；如果服务端已让刷新令牌失效，需要重新扫码（`login --relogin`，或直接点播放按提示扫码）。 |
+| 提示 `config-not-found` | 未找到 `Bilibili_Config.json`，用 `--config` 指定或确认插件安装位置。 |
+| 提示 `player-unavailable` / `browser-unavailable` | 未找到 PotPlayer / Chrome，可分别设置环境变量 `BILI_POTPLAYER_EXE` / `BILI_BROWSER_PATH`。 |
+| 提示 `busy` | 另一个播放请求正在处理会话，稍后再点一次。 |
+| 提示 `pending` / `unconfirmed` | 上次续期未完成或确认响应丢失；等几秒再点一次让下一次核对；不要同时开多个登录窗口。 |
+| 按 F8 出来的是 bilibili.com 网页而不是本地列表页 | 运行过 `install-browser` 后需**重启 PotPlayer**；列表窗口地址存在 `HKCU\...\PotPlayerMini64\Positions\CastListNavUrl`，应为 `http://127.0.0.1:47292/`。 |
+| 列表页空白 / 提示「本地服务无响应」 | 端口 47292 的本地服务没起来或被杀掉了。重启 PotPlayer（会自动预热）；或手动运行 `relay.cli browse-serve` 看报错。 |
+| 列表页一打开就显示登录二维码 | 专用会话失效、已退出登录，或还没登录：用手机哔哩哔哩 App 扫码并确认，页面会自动刷新进入登录态。不想现在登录可点「稍后再说」。 |
+| 二维码一直不出现 / 提示「登录遇到问题」 | 点「刷新二维码」重试；仍不行可关掉面板重按 F8，或运行 `relay.cli login --relogin`。 |
+| 点了「退出登录」想恢复 | 退出后页面会回到登录二维码，重新扫码即可。退出前的加密存档备份在 `%LOCALAPPDATA%\BiliSessionRelay\backups\credentials.vault.before-logout-*.bin`（只作留档，不自动恢复）。 |
+| 切回首页 / 收藏等页签，内容没变 | 设计如此：每个页签各自缓存列表和滚动位置，不会因为切页签而重新请求；点刷新按钮，或在页面顶部再按一次 Home 才会刷新。 |
+| 动态 / 历史页看不到搜索栏 | 设计如此：这些页签没有站内分类搜索，搜索栏会隐藏；首页和搜索结果搜视频，收藏搜当前收藏夹，UP 主主页的「投稿」搜该 UP 主的投稿。 |
+| 作者主页的「合集与系列」显示「该作者没有合集或系列」 | 该 UP 主确实没有公开的合集 / 系列，或 B 站接口未返回；「投稿」列表不受影响。 |
+| 列表页点了卡片一直停在「等待开始播放…」，最后「未确认」 | PotPlayer 没有在 12 秒内开始播放（或弹幕没启用，拿不到确认信号）。看 PotPlayer 是否真的在播；弹幕未启用时会直接以「未确认」收尾。 |
+| 滚到顶部继续向上滚没刷新 | 需要同时满足：继续向上滚 ≥ 140 距离、≥ 2 次滚轮事件、持续 ≥ 80 ms。一次连续滚动（约 2–3 个滚轮刻度）即可触发；滚轮停顿超过 300 ms 会重置手势。提示条显示「正在刷新…」才会刷新。 |
+| 改了弹幕字号 / 不透明度 / 显示区域 / 停留时间，当前视频没变 | 这些值写在 `Bilibili_Config.json`，解析插件在下一次播放时重读配置才生效：换一个视频（或重新点一次播放）即可。同屏密度是弹幕服务实时读取的，换视频 / 重播后生效。 |
+| 选了「自动播放下一P」但播完没动静 | 自动连播需要启用弹幕（服务端靠「字幕请求时刻 + 时长」估算播放结束）；PotPlayer 里暂停或拖过进度也会让估算失准。确认设置面板里已切换为「自动播放下一P」，并且播放时没有被暂停。 |
+| 底部播放中面板挡住了列表 / 想把它收起来 | 点面板顶部的小横条（手机触控条形状的把手）折叠成只剩把手；再点展开。它只受把手控制，滚动列表不会自动收回。 |
+| 播放了视频，底部只有一条小横条，面板没展开 | 设计如此：播放不再自动展开面板，展开 / 折叠只按你自己的操作来（点一下把手展开，这个选择会被记住，之后换视频也保持展开）。 |
+| 面板里的「相关」在哪 | 在播放面板里，与「简介」「评论」同一排页签（原先顶部的「相关」页签已移走）。它列的是**当前正在播放的视频**的相关推荐，点一条就播它。 |
+| 点面板里的话题 / 标签 | 与 B 站网页版一致：点一下就会按该关键词搜索（列表切到全站视频搜索结果，搜索框填上关键词）。 |
+| 面板里滚动滚轮没反应 / 滚到了背后的列表 | 面板展开时，指针落在面板内的滚轮只滚面板内容；如果面板内容不足一屏或已滚到头，多余的滚轮会被丢弃，不会带动背后的列表。 |
+| 单P 视频看不到分P 页签 | 设计如此：只有一个分 P 的视频不显示分P页签；多 P 视频的页签默认收缩为一行「当前 P」，点它展开全部分 P。 |
+| 面板里点「评论」显示加载失败 | 评论走 B 站 `reply/main` 接口，可能被风控或接口改版；面板会显示「评论加载失败：…」并提供「重试」。简介 / 分P 不受影响。 |
+| 设置里的「窗口自动缩放」是灰的 | 该功能依赖 relay 的窗口看护：只有通过 PotPlayer（F8）打开的列表页才有；手动 `relay.cli browse-serve` 启动的服务不提供。 |
+| 开了自动缩放，主窗口放大后列表窗口反而被往上推 | 主窗口放大后列表按比例会超出显示器工作区，被夹回工作区（贴住工作区底边 / 右边）。把主窗口缩回原尺寸，列表会回到原来的位置。 |
+| 列表页底部空白 / 内容很少 | 已修：内容不足一屏会自动补页，直到填满或到底；连续 6 页没有可见内容会停下并提示「当前筛选条件下没有更多内容」。 |
+| 开启「隐藏竖屏」后第一次加载慢 | 需要逐条向 B 站查画幅（6 路并发，首屏约 1 秒），结果会缓存到 `state\vertical-cache.json`，之后走缓存。 |
+| 列表窗口大小 / 位置没记住 | PotPlayer 正常退出才会写回窗口矩形；被强杀时由本地服务的兜底记录（`state\browse-window.json`）在下一次启动时还原。 |
+| 探测脚本用法（启动慢 / 只有画面没声音） | 见下节。 |
+
+### 启动慢 / 只有画面没声音 / 只有声音没画面
+
+这类现象通常来自 B 站分发的 CDN 节点与 PotPlayer 的取流（见上文 fork 修复），而不是会话续期。仓库带一个无打扰的探测脚本：在独立的不可见桌面启动临时 PotPlayer 实例（不触碰正在用的窗口和焦点），按秒记录音频会话、进程 IO 与新建连接，结束后自动关闭。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -Url "https://www.bilibili.com/video/BV..."
+```
+
+常用参数：`-Seconds 40`（观察时长）、`-Silence volume`（探测期间把默认输出音量临时归零，结束后恢复；默认 `mute` 为静音端点）、`-Silence none`、`-Json out.json`（保存逐秒样本）。不带 `-Url` 时会提示必填。
+
+## 边界与限制
+
+- **按需续期**：只有点击播放时才检查和续期（列表页同一会话 60 秒内的连续点击复用上一次核对结果，不重复启动无头 Chrome）；长期完全不播放时，服务端可能让刷新令牌本身失效，下一次需要重新扫码。不承诺永不失效，也没有后台保活。
+- **PotPlayer 实例与配置**：通过浏览器按钮触发时，工具会关闭已有 PotPlayer 实例并用 `/new` 重新启动，确保新的 Cookie、弹幕配置和 URL 都被重新读取。手动打开 PotPlayer 或用 `Ctrl+U` 播放时，修改配置后仍需自行重启（fork 的解析插件会热重载 Cookie 文件，但弹幕等设置仍需重启）。
+- **弹幕范围**：仅支持 B 站点播视频的 XML 弹幕；直播弹幕未实现。模式 7/8/9 的高级 / 脚本弹幕会跳过；轨道满时为避免重叠会跳过部分弹幕。官方 CC 字幕接口仅代理白名单内 B 站 HTTPS 域名。
+- **列表页依赖 PotPlayer 未公开的内部行为**（「直播/VOD 列表」窗口、`CastListNavUrl`、`potPlayer.video-click`、`HostExecuteProgram`），PotPlayer 升级可能失效。列表页服务的生命周期跟随 PotPlayer；若服务在 PotPlayer 运行期间被杀掉，重新按 F8 时页面会连不上，重启 PotPlayer 即可恢复。
+- **播放中面板与自动连播依赖 B 站网页接口**：`view/detail`（简介 / 话题 / 标签 / 分P）、`reply/main`（最热 / 最新评论）、`reply/reply`（楼中楼）、`archive/related`（面板「相关」页签）。接口改版或风控时面板会显示「加载失败」而不是伪造内容。评论里的表情以 B 站原始文本（如 `[星星眼]`）显示，不渲染表情图片。话题 / 标签的点击走本地页的全站视频搜索（与 B 站网页版点标签跳到搜索一致；B 站的独立话题页本工具没有实现）。
+- **「播放完后自动播放下一P」是时间估算**：以「弹幕请求时刻 + 该 P 时长 + 1.5 秒」判断结束，暂停、拖动进度、切换音轨等都会让估算偏离真实播放位置；未启用弹幕时拿不到字幕请求信号，自动连播不会触发；估算到期且设置为「暂停」时不做任何操作。
+- **弹幕样式中的字号 / 不透明度 / 显示区域 / 停留时间写入 `Bilibili_Config.json`**：解析插件在下一次解析视频时重读配置后生效，正在播放的这一条不会中途改变；「同屏密度」由本地弹幕服务按请求读取 `state\browse-prefs.json`，改动后下一次向弹幕服务取字幕（换视频 / 重新播放）即生效。
+- **窗口自动缩放是 relay 侧的实现**：PotPlayer 自身只跟随主窗口的移动，不跟随缩放（实测原生 `BroadcastAttachToMain2` 无效），所以「自动缩放」由本地服务里的窗口看护按比例 `SetWindowPos` 实现，只在本地服务运行（PotPlayer 打开列表页）时生效；它按显示器工作区夹取结果，不改变 PotPlayer 自己保存的窗口位置设置。
+- **列表页的登录态**：完全由 relay 的专用会话提供（页面只调用本地服务的 `/api/*`，不读取 WebView2 里的 B 站 Cookie）。页内二维码由本地服务的后台线程启动专用无头 Chrome 打开 B 站官方登录页获得（只在登录期间存在）。「退出登录」只清除本机保存的会话（存档、PotPlayer 的 cookie 字段、专用 Chrome 配置），不会去 B 站注销其它设备上的登录。
+- **作者主页与合集系列依赖 B 站网页接口**：投稿列表使用 WBI 签名（`nav` 返回的 `wbi_img` 每日轮换，本地按小时缓存），合集 / 系列使用 `polymer/web-space` 接口；接口改版时这些视图会显示「加载失败」而不是伪造内容。
+- **卡片标签与计数**：首页的「已关注 / x万点赞」直接取自推荐接口的 `is_followed` / `rcmd_reason` 字段，其它列表没有等价字段时不显示；播放量 / 弹幕数 / 发布时间取各自接口字段，缺失时留空。
+- **接口变化**：B 站登录页、换票页、弹幕接口或列表接口改版可能导致功能失效；项目返回明确状态而不会伪造成功。升级代码后若协议入口位置改变，可重新运行 `install-handler`。
+- **责任边界**：上游插件负责 B 站解析、清晰度与播放；SVP4 Pro 负责插帧；本项目负责按需会话维护、协议入口、配置同步、本地弹幕 / 字幕转换和本地列表页。
+
+## 卸载与回滚
+
+```powershell
+# 恢复弹幕设置（保留当前 Cookie）
+.\.venv\Scripts\python.exe -m relay.cli uninstall-danmaku
+
+# 恢复用户级 potplayer 协议设置，回落到原版入口
+.\.venv\Scripts\python.exe -m relay.cli uninstall-handler
+
+# 卸载 PotPlayer 内置 B 站列表页（恢复扩展列表与列表窗口地址）
+.\.venv\Scripts\python.exe -m relay.cli uninstall-browser
+```
+
+彻底清理可手动删除 `%LOCALAPPDATA%\BiliSessionRelay`（含会话存档、专用 Chrome 配置、缓存、状态、备份和日志）；不会删除上游 PotPlayer 插件。
 
 ## 仓库结构
 
@@ -164,234 +441,6 @@ docs/CLEAN-ROOM.md     净室说明
 2. **配置热重载**：每次 `PlayitemParse` / `PlaylistParse` 前比较配置文件内容，变了就重读 `ConfigData` → 续期后的新 Cookie 无需重启 PotPlayer 即生效。
 
 上游仓库未声明许可证，修改版只发布在自己的 fork 仓库中，供参考。
-
-## 前置条件
-
-- Windows 10/11
-- Google Chrome（用系统已安装的 Chrome，不需要 `playwright install`）
-- Python 3.9 或更高版本（建议官方发行版，自带 Tkinter；缺 Tk 时自动回退到可见 Chrome 窗口）
-- PotPlayer
-- 解析插件：上游 [chen310/BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer) 的 `Media/PlayParse` 下的 `MediaPlayParse - Bilibili.as`、`.ico`、`Bilibili_Config.json` 复制到 `%ProgramFiles%\DAUM\PotPlayer\Extension\Media\PlayParse\`（或直接用 fork 修好的 `.as`），并在 PotPlayer `F5 → 扩展功能 → 媒体播放列表/项目 → Bilibili → 账户设置` 里填 `Bilibili_Config.json` 的完整路径。
-- Chrome 已安装 Tampermonkey 和原版 [Greasy Fork 脚本](https://greasyfork.org/zh-CN/scripts/461800-bilibilipotplayer)。
-
-## 快速上手
-
-以下命令在仓库根目录的 PowerShell 中运行。
-
-### 1. 获取代码
-
-```powershell
-cd $HOME\github
-git clone https://github.com/dncore/bili-session-relay.git
-cd bili-session-relay
-```
-
-### 2. 创建环境并安装依赖
-
-```powershell
-python --version
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-```
-
-### 3. 首次登录专用 B 站会话
-
-```powershell
-.\.venv\Scripts\python.exe -m relay.cli login
-```
-
-- 默认弹出一个小型二维码窗口：后台专用无头 Chrome 打开 B 站官方登录页，小窗只显示官方二维码。
-- 用手机 **哔哩哔哩 App** 扫码并在手机上确认登录；成功后小窗自动关闭，会话加密保存并同步到 `Bilibili_Config.json`。
-- 需要可见的专用 Chrome 窗口：`login --browser-window`。
-- 专用配置里已有有效会话时，`login` 会直接复用，不弹窗。
-
-成功输出示例：
-
-```json
-{"exit": 0, "state": "ready", "generation": 0, "sync": "updated"}
-```
-
-### 4. 安装当前用户的 `potplayer://` 协议入口
-
-```powershell
-.\.venv\Scripts\python.exe -m relay.cli install-handler
-```
-
-只写当前用户注册表，并备份原有的用户级覆盖，不需要管理员权限。确认入口指向本仓库：
-
-```powershell
-Get-ItemProperty 'HKCU:\Software\Classes\potplayer\shell\open\command'
-```
-
-### 5. 启用本地弹幕（可选）
-
-```powershell
-.\.venv\Scripts\python.exe -m relay.cli install-danmaku
-```
-
-- 只把 `Bilibili_Config.json` 的 `danmaku.enable` 设为 `true`、`danmaku.server` 指向 `http://127.0.0.1:47291`，其它设置（含 Cookie、字体、字号等）保持原样；改前自动备份到 `%LOCALAPPDATA%\BiliSessionRelay\backups\`。
-- 如 PotPlayer 已经打开，请重启它使配置生效。不需要弹幕可跳过；之后可随时 `uninstall-danmaku` 恢复原设置。
-
-### 6. 安装 PotPlayer 内置 B 站列表页（可选）
-
-```powershell
-.\.venv\Scripts\python.exe -m relay.cli install-browser
-```
-
-- 复制 `potplayer/` 的扩展到 PotPlayer 的 `Extension\Media\PlayParse`，写 `Bilibili Browser.json`，在 HKCU 启用扩展，并把列表窗口地址（`Positions\CastListNavUrl`）指向 `http://127.0.0.1:47292/`。
-- 原值（扩展列表、CastListNavUrl）记录在 `%LOCALAPPDATA%\BiliSessionRelay\browser-plugin.json`，`uninstall-browser` 会完整还原。
-- **重启 PotPlayer** 后按 **F8** 打开「直播/VOD 列表」即可看到列表页。
-
-### 7. 开始使用
-
-1. 如果 Chrome 一直没开，先完全退出并重新打开 Chrome，让它识别新的协议入口。
-2. 打开任意 B 站视频页面，点击原来的 **PotPlayer 悬浮按钮**；或直接在 PotPlayer 里按 **F8** 从列表页点视频。
-3. 等待几秒（会话检查、Cookie 同步、本地弹幕助手启动），PotPlayer 会自动打开视频，弹幕随视频显示（原版插件默认 **Alt+H** 显示 / 隐藏）。
-
-> 如果 PotPlayer 之前一直开着，上游插件可能仍在使用启动时读取的配置。通过浏览器按钮触发时本工具会自动关闭旧 PotPlayer 实例并用新配置重新启动；从列表页点播放时因为解析插件会热重载配置，无需重启。
-
-## 日常使用
-
-- **正常播放**：B 站页面点 PotPlayer 按钮，或在 F8 列表页点卡片，无需手动运行命令。
-- **会话失效时**：浏览器按钮路径会弹出「需要重新登录」→ 选「是」→ 小型二维码窗口 → 手机扫码并确认 → 自动继续播放；**列表页（F8）则直接在页面里显示登录二维码**，手机确认后页面自动刷新进入登录态，再点一次视频即可。已登录时点右上角头像 → 退出登录（二次确认）可主动清掉本机保存的会话。
-- **手动查看状态**：
-
-```powershell
-.\.venv\Scripts\python.exe -m relay.cli status
-```
-
-正常应包含 `"state": "authenticated"`、`"token_present": true`、`"cookie_present": true`。
-
-- **查看运行记录**（只记录状态，不含 URL、Cookie 或令牌）：
-
-```powershell
-Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log" -Tail 10
-```
-
-正常播放应看到 `"state": "ready"`、`"launched": true`；启用弹幕后还有 `"danmaku": "started"`。
-
-## 常用命令
-
-| 命令 | 说明 |
-| --- | --- |
-| `relay.cli login` | 登录专用会话；默认小型二维码窗口 |
-| `relay.cli login --browser-window` | 使用可见的专用 Chrome 窗口登录 |
-| `relay.cli login --relogin` | 显式重新扫码（先备份旧加密存档） |
-| `relay.cli status` | 查看专用会话登录状态 |
-| `relay.cli maintain` | 手动执行一次检查 / 续期 / 同步（正常播放时已自动执行） |
-| `relay.cli export` | 只重新导出已确认的 Cookie 到配置 |
-| `relay.cli install-handler` / `uninstall-handler` | 安装 / 恢复用户级 `potplayer://` 协议入口 |
-| `relay.cli install-danmaku` / `uninstall-danmaku` | 启用 / 恢复本地弹幕配置（不改 Cookie） |
-| `relay.cli install-browser` / `uninstall-browser` | 安装 / 卸载 PotPlayer 内置 B 站列表页 |
-| `relay.cli danmaku-serve` | 手动启动本地弹幕服务（直接 `Ctrl+U` 播放时用；空闲自动退出） |
-| `relay.cli browse-serve` | 手动启动本地列表页服务（默认 `http://127.0.0.1:47292/`；空闲自动退出） |
-
-常用参数：`--config <Bilibili_Config.json 路径>`、`--base <隔离数据目录>`、`--no-sync`、`--port <端口>`、`--browse-port <端口>`、`--watch-process <进程映像名>`、`--idle-timeout` / `--max-lifetime`。`maintain` / `export` / `*-serve` 仅用于诊断或手动场景，**不需要设置为计划任务**。
-
-## 数据存放位置与隐私
-
-全部位于当前用户目录 `%LOCALAPPDATA%\BiliSessionRelay\`：
-
-| 路径 | 内容 |
-| --- | --- |
-| `credentials.vault` | 当前 Windows 用户 DPAPI 加密的会话存档（Cookie 快照、refresh token、pending 状态等） |
-| `chromium\` | 专用 Chrome 配置（独立 Cookie / localStorage），与日常 Chrome 隔离 |
-| `backups\` | 首次同步前的配置备份、弹幕配置备份、重新登录 / 退出登录前的加密存档备份（`credentials.vault.before-logout-*.bin`、`Bilibili_Config.before-logout.json`） |
-| `cache\danmaku\` | 弹幕 XML 缓存（默认 6 小时） |
-| `cache\icons\bili.ico` | B 站 favicon 的本地缓存（列表页页头小图标；离线时回退内置图形） |
-| `state\danmaku-playback.json` | 最近一次弹幕字幕请求的时间戳（列表页据此确认「已开始播放」） |
-| `state\browse-window.json` | 列表窗口最后一次稳定矩形的兜底记录 |
-| `state\vertical-cache.json` | 竖屏判定缓存（bvid → true / false） |
-| `logs\on-demand.log` | 状态摘要日志，不含 URL、Cookie 或令牌 |
-| `protocol-handler.json` | 用户级协议入口安装信息及还原依据 |
-| `browser-plugin.json` | 列表页扩展安装信息（扩展列表、CastListNavUrl 的原值） |
-| `state\browse-prefs.json` | 列表页的设置：`onEnded`（pause / next）与 `density`（同屏弹幕密度，0.2–1.0） |
-| `backups\Bilibili_Config.before-style.json` | 第一次从设置面板修改弹幕样式前的配置备份 |
-
-上游插件要求 `Bilibili_Config.json` 以明文保存 Cookie，这是本地敏感文件；仓库、日志和 README 均不包含真实凭证。请勿分享自己的配置或数据目录。
-
-## 故障排查
-
-| 现象 | 处理 |
-| --- | --- |
-| 点击按钮后直接打开 PotPlayer，没有几秒检查延迟 | 检查是否已执行 `install-handler`、注册表是否指向本仓库；完全退出并重开 Chrome。 |
-| 弹出「需要重新登录」 | 点「是」，在小型二维码窗口用手机哔哩哔哩 App 扫码并确认；小窗无二维码时点「打开浏览器窗口」。 |
-| 小窗一直显示「正在获取二维码…」 | 点「打开浏览器窗口」，或运行 `relay.cli login --browser-window`。 |
-| 手机扫码后长时间没反应 | 确认已在手机 App 中点击确认登录；过期后点「刷新二维码」。 |
-| 弹幕不显示 | 确认执行过 `install-danmaku`，`Bilibili_Config.json` 中 `danmaku.enable=true`、`server=http://127.0.0.1:47291`；完全重启 PotPlayer。查看日志是否有 `"danmaku": "started"`。直接按 `Ctrl+U` 播放时需先手动运行 `relay.cli danmaku-serve`。 |
-| 播放一个 B 站视频时又点另一个，卡住 / 「服务器已关闭或地址错误」 | 新版本已修复：每次点击先让旧 PotPlayer 实例正常关闭，再用 `/new` 启动新实例并传入解包后的真实 URL；旧版本留下的错误弹窗下一次点击也会清理。仍异常时看日志是否 `"exit": 0`、`"launched": true`。 |
-| PotPlayer 已打开但提示未登录 | 通过浏览器按钮触发时会自动重启 PotPlayer；从列表页播放时配置会热重载。若仍提示，完全退出 PotPlayer 后再试一次。 |
-| 长时间没播放，之后提示失效 | 按需模式不做后台保活；如果服务端已让刷新令牌失效，需要重新扫码（`login --relogin`，或直接点播放按提示扫码）。 |
-| 提示 `config-not-found` | 未找到 `Bilibili_Config.json`，用 `--config` 指定或确认插件安装位置。 |
-| 提示 `player-unavailable` / `browser-unavailable` | 未找到 PotPlayer / Chrome，可分别设置环境变量 `BILI_POTPLAYER_EXE` / `BILI_BROWSER_PATH`。 |
-| 提示 `busy` | 另一个播放请求正在处理会话，稍后再点一次。 |
-| 提示 `pending` / `unconfirmed` | 上次续期未完成或确认响应丢失；等几秒再点一次让下一次核对；不要同时开多个登录窗口。 |
-| 按 F8 出来的是 bilibili.com 网页而不是本地列表页 | 运行过 `install-browser` 后需**重启 PotPlayer**；列表窗口地址存在 `HKCU\...\PotPlayerMini64\Positions\CastListNavUrl`，应为 `http://127.0.0.1:47292/`。 |
-| 列表页空白 / 提示「本地服务无响应」 | 端口 47292 的本地服务没起来或被杀掉了。重启 PotPlayer（会自动预热）；或手动运行 `relay.cli browse-serve` 看报错。 |
-| 列表页一打开就显示登录二维码 | 专用会话失效、已退出登录，或还没登录：用手机哔哩哔哩 App 扫码并确认，页面会自动刷新进入登录态。不想现在登录可点「稍后再说」。 |
-| 二维码一直不出现 / 提示「登录遇到问题」 | 点「刷新二维码」重试；仍不行可关掉面板重按 F8，或运行 `relay.cli login --relogin`。 |
-| 点了「退出登录」想恢复 | 退出后页面会回到登录二维码，重新扫码即可。退出前的加密存档备份在 `%LOCALAPPDATA%\BiliSessionRelay\backups\credentials.vault.before-logout-*.bin`（只作留档，不自动恢复）。 |
-| 切回首页 / 收藏等页签，内容没变 | 设计如此：每个页签各自缓存列表和滚动位置，不会因为切页签而重新请求；点刷新按钮，或在页面顶部再按一次 Home 才会刷新。 |
-| 动态 / 历史页看不到搜索栏 | 设计如此：这些页签没有站内分类搜索，搜索栏会隐藏；首页和搜索结果搜视频，收藏搜当前收藏夹，UP 主主页的「投稿」搜该 UP 主的投稿。 |
-| 作者主页的「合集与系列」显示「该作者没有合集或系列」 | 该 UP 主确实没有公开的合集 / 系列，或 B 站接口未返回；「投稿」列表不受影响。 |
-| 列表页点了卡片一直停在「等待开始播放…」，最后「未确认」 | PotPlayer 没有在 12 秒内开始播放（或弹幕没启用，拿不到确认信号）。看 PotPlayer 是否真的在播；弹幕未启用时会直接以「未确认」收尾。 |
-| 滚到顶部继续向上滚没刷新 | 需要同时满足：继续向上滚 ≥ 140 距离、≥ 2 次滚轮事件、持续 ≥ 80 ms。一次连续滚动（约 2–3 个滚轮刻度）即可触发；滚轮停顿超过 300 ms 会重置手势。提示条显示「正在刷新…」才会刷新。 |
-| 改了弹幕字号 / 不透明度 / 显示区域 / 停留时间，当前视频没变 | 这些值写在 `Bilibili_Config.json`，解析插件在下一次播放时重读配置才生效：换一个视频（或重新点一次播放）即可。同屏密度是弹幕服务实时读取的，换视频 / 重播后生效。 |
-| 选了「自动播放下一P」但播完没动静 | 自动连播需要启用弹幕（服务端靠「字幕请求时刻 + 时长」估算播放结束）；PotPlayer 里暂停或拖过进度也会让估算失准。确认设置面板里已切换为「自动播放下一P」，并且播放时没有被暂停。 |
-| 底部播放中面板挡住了列表 / 想把它收起来 | 点面板顶部的小横条（手机触控条形状的把手）折叠成只剩把手；再点展开。它只受把手控制，滚动列表不会自动收回。 |
-| 播放了视频，底部只有一条小横条，面板没展开 | 设计如此：播放不再自动展开面板，展开 / 折叠只按你自己的操作来（点一下把手展开，这个选择会被记住，之后换视频也保持展开）。 |
-| 面板里的「相关」在哪 | 在播放面板里，与「简介」「评论」同一排页签（原先顶部的「相关」页签已移走）。它列的是**当前正在播放的视频**的相关推荐，点一条就播它。 |
-| 点面板里的话题 / 标签 | 与 B 站网页版一致：点一下就会按该关键词搜索（列表切到全站视频搜索结果，搜索框填上关键词）。 |
-| 面板里滚动滚轮没反应 / 滚到了背后的列表 | 面板展开时，指针落在面板内的滚轮只滚面板内容；如果面板内容不足一屏或已滚到头，多余的滚轮会被丢弃，不会带动背后的列表。 |
-| 单P 视频看不到分P 页签 | 设计如此：只有一个分 P 的视频不显示分P页签；多 P 视频的页签默认收缩为一行「当前 P」，点它展开全部分 P。 |
-| 面板里点「评论」显示加载失败 | 评论走 B 站 `reply/main` 接口，可能被风控或接口改版；面板会显示「评论加载失败：…」并提供「重试」。简介 / 分P 不受影响。 |
-| 设置里的「窗口自动缩放」是灰的 | 该功能依赖 relay 的窗口看护：只有通过 PotPlayer（F8）打开的列表页才有；手动 `relay.cli browse-serve` 启动的服务不提供。 |
-| 开了自动缩放，主窗口放大后列表窗口反而被往上推 | 主窗口放大后列表按比例会超出显示器工作区，被夹回工作区（贴住工作区底边 / 右边）。把主窗口缩回原尺寸，列表会回到原来的位置。 |
-| 列表页底部空白 / 内容很少 | 已修：内容不足一屏会自动补页，直到填满或到底；连续 6 页没有可见内容会停下并提示「当前筛选条件下没有更多内容」。 |
-| 开启「隐藏竖屏」后第一次加载慢 | 需要逐条向 B 站查画幅（6 路并发，首屏约 1 秒），结果会缓存到 `state\vertical-cache.json`，之后走缓存。 |
-| 列表窗口大小 / 位置没记住 | PotPlayer 正常退出才会写回窗口矩形；被强杀时由本地服务的兜底记录（`state\browse-window.json`）在下一次启动时还原。 |
-| 探测脚本用法（启动慢 / 只有画面没声音） | 见下节。 |
-
-### 启动慢 / 只有画面没声音 / 只有声音没画面
-
-这类现象通常来自 B 站分发的 CDN 节点与 PotPlayer 的取流（见上文 fork 修复），而不是会话续期。仓库带一个无打扰的探测脚本：在独立的不可见桌面启动临时 PotPlayer 实例（不触碰正在用的窗口和焦点），按秒记录音频会话、进程 IO 与新建连接，结束后自动关闭。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -Url "https://www.bilibili.com/video/BV..."
-```
-
-常用参数：`-Seconds 40`（观察时长）、`-Silence volume`（探测期间把默认输出音量临时归零，结束后恢复；默认 `mute` 为静音端点）、`-Silence none`、`-Json out.json`（保存逐秒样本）。不带 `-Url` 时会提示必填。
-
-## 边界与限制
-
-- **按需续期**：只有点击播放时才检查和续期（列表页同一会话 60 秒内的连续点击复用上一次核对结果，不重复启动无头 Chrome）；长期完全不播放时，服务端可能让刷新令牌本身失效，下一次需要重新扫码。不承诺永不失效，也没有后台保活。
-- **PotPlayer 实例与配置**：通过浏览器按钮触发时，工具会关闭已有 PotPlayer 实例并用 `/new` 重新启动，确保新的 Cookie、弹幕配置和 URL 都被重新读取。手动打开 PotPlayer 或用 `Ctrl+U` 播放时，修改配置后仍需自行重启（fork 的解析插件会热重载 Cookie 文件，但弹幕等设置仍需重启）。
-- **弹幕范围**：仅支持 B 站点播视频的 XML 弹幕；直播弹幕未实现。模式 7/8/9 的高级 / 脚本弹幕会跳过；轨道满时为避免重叠会跳过部分弹幕。官方 CC 字幕接口仅代理白名单内 B 站 HTTPS 域名。
-- **列表页依赖 PotPlayer 未公开的内部行为**（「直播/VOD 列表」窗口、`CastListNavUrl`、`potPlayer.video-click`、`HostExecuteProgram`），PotPlayer 升级可能失效。列表页服务的生命周期跟随 PotPlayer；若服务在 PotPlayer 运行期间被杀掉，重新按 F8 时页面会连不上，重启 PotPlayer 即可恢复。
-- **播放中面板与自动连播依赖 B 站网页接口**：`view/detail`（简介 / 话题 / 标签 / 分P）、`reply/main`（最热 / 最新评论）、`reply/reply`（楼中楼）、`archive/related`（面板「相关」页签）。接口改版或风控时面板会显示「加载失败」而不是伪造内容。评论里的表情以 B 站原始文本（如 `[星星眼]`）显示，不渲染表情图片。话题 / 标签的点击走本地页的全站视频搜索（与 B 站网页版点标签跳到搜索一致；B 站的独立话题页本工具没有实现）。
-- **「播放完后自动播放下一P」是时间估算**：以「弹幕请求时刻 + 该 P 时长 + 1.5 秒」判断结束，暂停、拖动进度、切换音轨等都会让估算偏离真实播放位置；未启用弹幕时拿不到字幕请求信号，自动连播不会触发；估算到期且设置为「暂停」时不做任何操作。
-- **弹幕样式中的字号 / 不透明度 / 显示区域 / 停留时间写入 `Bilibili_Config.json`**：解析插件在下一次解析视频时重读配置后生效，正在播放的这一条不会中途改变；「同屏密度」由本地弹幕服务按请求读取 `state\browse-prefs.json`，改动后下一次向弹幕服务取字幕（换视频 / 重新播放）即生效。
-- **窗口自动缩放是 relay 侧的实现**：PotPlayer 自身只跟随主窗口的移动，不跟随缩放（实测原生 `BroadcastAttachToMain2` 无效），所以「自动缩放」由本地服务里的窗口看护按比例 `SetWindowPos` 实现，只在本地服务运行（PotPlayer 打开列表页）时生效；它按显示器工作区夹取结果，不改变 PotPlayer 自己保存的窗口位置设置。
-- **列表页的登录态**：完全由 relay 的专用会话提供（页面只调用本地服务的 `/api/*`，不读取 WebView2 里的 B 站 Cookie）。页内二维码由本地服务的后台线程启动专用无头 Chrome 打开 B 站官方登录页获得（只在登录期间存在）。「退出登录」只清除本机保存的会话（存档、PotPlayer 的 cookie 字段、专用 Chrome 配置），不会去 B 站注销其它设备上的登录。
-- **作者主页与合集系列依赖 B 站网页接口**：投稿列表使用 WBI 签名（`nav` 返回的 `wbi_img` 每日轮换，本地按小时缓存），合集 / 系列使用 `polymer/web-space` 接口；接口改版时这些视图会显示「加载失败」而不是伪造内容。
-- **卡片标签与计数**：首页的「已关注 / x万点赞」直接取自推荐接口的 `is_followed` / `rcmd_reason` 字段，其它列表没有等价字段时不显示；播放量 / 弹幕数 / 发布时间取各自接口字段，缺失时留空。
-- **接口变化**：B 站登录页、换票页、弹幕接口或列表接口改版可能导致功能失效；项目返回明确状态而不会伪造成功。升级代码后若协议入口位置改变，可重新运行 `install-handler`。
-- **责任边界**：上游插件负责 B 站解析、清晰度与播放；SVP4 Pro 负责插帧；本项目负责按需会话维护、协议入口、配置同步、本地弹幕 / 字幕转换和本地列表页。
-
-## 卸载与回滚
-
-```powershell
-# 恢复弹幕设置（保留当前 Cookie）
-.\.venv\Scripts\python.exe -m relay.cli uninstall-danmaku
-
-# 恢复用户级 potplayer 协议设置，回落到原版入口
-.\.venv\Scripts\python.exe -m relay.cli uninstall-handler
-
-# 卸载 PotPlayer 内置 B 站列表页（恢复扩展列表与列表窗口地址）
-.\.venv\Scripts\python.exe -m relay.cli uninstall-browser
-```
-
-彻底清理可手动删除 `%LOCALAPPDATA%\BiliSessionRelay`（含会话存档、专用 Chrome 配置、缓存、状态、备份和日志）；不会删除上游 PotPlayer 插件。
 
 ## 测试与致谢
 
