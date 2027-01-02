@@ -105,9 +105,9 @@
   #panel, #meCard { position: absolute; right: .5rem; top: calc(100% - .1rem); background: var(--panel); border: 1px solid #2f3337; border-radius: .7rem; padding: .7rem .8rem; display: flex; flex-direction: column; gap: .6rem; box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .5); z-index: 20; font-size: .92rem; }
   /* the settings popover is the one place with a larger type scale: it grew wider to match,
      option labels never wrap, and the explanations are kept to a line or two */
-  #panel { width: min(27rem, calc(100% - 1rem)); padding: .8rem .95rem; gap: .62rem; border-radius: .8rem; font-size: 1.08rem; line-height: 1.45; max-height: calc(100vh - 6.2rem); overflow-y: auto; overscroll-behavior: contain; }
+  #panel { width: min(27rem, calc(100% - 1rem)); padding: .8rem .95rem; gap: .5rem; border-radius: .8rem; font-size: 1.08rem; line-height: 1.45; max-height: calc(100vh - 6.2rem); overflow-y: auto; overscroll-behavior: contain; }
   #meCard { width: 17rem; }
-  .pgroup { display: flex; flex-direction: column; gap: .22rem; }
+  .pgroup { display: flex; flex-direction: column; gap: .18rem; }
   .plabel { color: #a6abb2; font-size: 1rem; font-weight: 600; white-space: nowrap; }
   .pseg { display: flex; gap: .45rem; }
   .pseg button { flex: 1; padding: .36rem .5rem; white-space: nowrap; }
@@ -334,6 +334,9 @@
       <div class="phint" id="onEndedHint">播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。</div>
     </div>
     <div class="pgroup">
+      <label class="pcheck" title="播放时按 B 站网页的心跳上报进度（约每 15 秒；看完记为已看完）。其他设备也能接着看。"><input type="checkbox" id="reportProgress"> 同步观看进度到 B 站账号</label>
+    </div>
+    <div class="pgroup">
       <div class="plabel">弹幕</div>
       <label class="pcheck"><input type="checkbox" id="dmEnable"> 启用弹幕</label>
       <div class="prange"><span>字号</span><input type="range" id="dmFontSize" min="12" max="60" step="1"><span class="pval" id="dmFontSizeVal"></span></div>
@@ -455,6 +458,7 @@
   var windowApi = { available: false };
   var segOnEnded = document.getElementById("segOnEnded");
   var onEndedHint = document.getElementById("onEndedHint");
+  var reportProgress = document.getElementById("reportProgress");
   var dmEnable = document.getElementById("dmEnable");
   var dmFontSize = document.getElementById("dmFontSize");
   var dmOpacity = document.getElementById("dmOpacity");
@@ -472,7 +476,7 @@
   var ICON_REV = "20270102-3";
   var settingsApi = { available: false };
   var settings = {
-    video: { onEnded: "pause" },
+    video: { onEnded: "pause", reportProgress: true },
     danmaku: { enable: true, fontSize: 30, opacity: 0.8, displayArea: 0.8, stayTime: 15, density: 1 }
   };
 
@@ -2025,11 +2029,14 @@
       if (!data || !data.ok) return;
       settingsApi.available = !!data.available;
       if (settingsApi.available) {
-        if (data.video) settings.video = { onEnded: data.video.onEnded === "next" ? "next" : "pause" };
+        if (data.video) settings.video = videoFrom(data.video);
         if (data.danmaku) settings.danmaku = data.danmaku;
       }
       applySettingsToUi();
     }).catch(function () { applySettingsToUi(); });
+  }
+  function videoFrom(v) {
+    return { onEnded: v.onEnded === "next" ? "next" : "pause", reportProgress: v.reportProgress !== false };
   }
   function applySettingsToUi() {
     var d = settings.danmaku || {};
@@ -2038,6 +2045,8 @@
       b.disabled = !settingsApi.available;
     });
     onEndedHint.hidden = !settingsApi.available;
+    reportProgress.checked = settings.video.reportProgress !== false;
+    reportProgress.disabled = !settingsApi.available;
     dmEnable.disabled = !settingsApi.available;
     dmEnable.checked = !!d.enable;
     function range(input, valEl, value, text) {
@@ -2089,7 +2098,7 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data && data.ok) {
-          if (data.video) settings.video = { onEnded: data.video.onEnded === "next" ? "next" : "pause" };
+          if (data.video) settings.video = videoFrom(data.video);
           if (data.danmaku) settings.danmaku = data.danmaku;
           applySettingsToUi();
         } else {
@@ -2371,6 +2380,12 @@
     applySettingsToUi();
     queueSettings({ video: { onEnded: value } });
     toast(value === "next" ? "播放完后：自动播放下一P" : "播放完后：暂停", 1200);
+  });
+  reportProgress.addEventListener("change", function () {
+    if (!settingsApi.available) return;
+    settings.video.reportProgress = !!reportProgress.checked;
+    queueSettings({ video: { reportProgress: settings.video.reportProgress } });
+    toast(settings.video.reportProgress ? "播放进度将同步到 B 站账号" : "已关闭播放进度同步", 1600);
   });
   dmEnable.addEventListener("change", function () {
     if (!settingsApi.available) return;

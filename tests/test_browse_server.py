@@ -695,7 +695,10 @@ class BrowseServerTests(unittest.TestCase):
                        "前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。",
                        # resume: the page asks the relay for the account's Bilibili progress and reports it
                        "noteResume", "/api/resume", "将从上次进度 ", "resumeNote()", '\"PotPlayer 已开始播放\" + resumeNote()',
-                       "play.resume = 0;"):
+                       "play.resume = 0;",
+                       # settings: the progress sync switch
+                       'id="reportProgress"', "同步观看进度到 B 站账号", "videoFrom(", 'video: { onEnded: "pause", reportProgress: true }',
+                       "queueSettings({ video: { reportProgress:"):
             self.assertIn(needle, text)
         # the old small-print copy (long sentences, labels that wrapped) is gone
         for gone in ("留空为不限", "跟随 PotPlayer 主窗口", "竖屏按视频画幅判断",

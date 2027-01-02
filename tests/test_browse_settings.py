@@ -103,7 +103,7 @@ class PageSettingsTests(unittest.TestCase):
 
     def test_defaults_without_any_prefs(self):
         self.assertEqual(cli.browse_settings(self.base, self.config), {
-            "video": {"onEnded": "pause"},
+            "video": {"onEnded": "pause", "reportProgress": True},
             "danmaku": {"enable": True, "font": "微软雅黑", "fontSize": 30.0, "opacity": 0.8,
                         "displayArea": 0.8, "stayTime": 15.0, "density": 1.0},
         })
@@ -114,9 +114,16 @@ class PageSettingsTests(unittest.TestCase):
 
     def test_update_video_and_danmaku_persist(self):
         out = cli.update_browse_settings(self.base, self.config, {"video": {"onEnded": "next"}})
-        self.assertEqual(out["video"], {"onEnded": "next"})
+        self.assertEqual(out["video"], {"onEnded": "next", "reportProgress": True})
         prefs = json.loads((self.base / "state" / "browse-prefs.json").read_text(encoding="utf-8"))
-        self.assertEqual(prefs, {"onEnded": "next", "density": 1.0})
+        self.assertEqual(prefs, {"onEnded": "next", "density": 1.0, "reportProgress": True})
+
+        # progress reporting is a video preference too: switching it off is remembered
+        out = cli.update_browse_settings(self.base, self.config, {"video": {"reportProgress": False}})
+        self.assertEqual(out["video"], {"onEnded": "next", "reportProgress": False})
+        self.assertFalse(cli.read_browse_prefs(self.base)["reportProgress"])
+        self.assertEqual(json.loads((self.base / "state" / "browse-prefs.json").read_text(encoding="utf-8"))["reportProgress"], False)
+        cli.update_browse_settings(self.base, self.config, {"video": {"reportProgress": True}})
 
         out = cli.update_browse_settings(self.base, self.config, {"danmaku": {"fontSize": 36, "displayArea": 0.5, "density": 0.4}})
         self.assertEqual(out["danmaku"]["fontSize"], 36.0)
@@ -137,6 +144,8 @@ class PageSettingsTests(unittest.TestCase):
         before = self.config.read_text(encoding="utf-8")
         bad_payloads = [
             {"video": {"onEnded": "loop"}},
+            {"video": {"reportProgress": "yes"}},
+            {"video": {"reportProgress": 1}},
             {"danmaku": {"fontSize": 999}},
             {"danmaku": {"density": 5}},
             {"danmaku": {"density": "high"}},
@@ -156,15 +165,20 @@ class PageSettingsTests(unittest.TestCase):
             cli.update_browse_settings(self.base, None, {"danmaku": {"fontSize": 20}})
         # video preference alone does not need the config
         out = cli.update_browse_settings(self.base, None, {"video": {"onEnded": "next"}})
-        self.assertEqual(out["video"], {"onEnded": "next"})
+        self.assertEqual(out["video"], {"onEnded": "next", "reportProgress": True})
 
     def test_corrupt_or_out_of_range_prefs_fall_back(self):
         state = self.base / "state"
         state.mkdir(parents=True)
         (state / "browse-prefs.json").write_text(json.dumps({"onEnded": "weird", "density": 99}), encoding="utf-8")
-        self.assertEqual(cli.read_browse_prefs(self.base), {"onEnded": "pause", "density": 1.0})
+        self.assertEqual(cli.read_browse_prefs(self.base), {"onEnded": "pause", "density": 1.0, "reportProgress": True})
         (state / "browse-prefs.json").write_text("not json", encoding="utf-8")
-        self.assertEqual(cli.read_browse_prefs(self.base), {"onEnded": "pause", "density": 1.0})
+        self.assertEqual(cli.read_browse_prefs(self.base), {"onEnded": "pause", "density": 1.0, "reportProgress": True})
+        # a non-boolean reportProgress falls back to on
+        (state / "browse-prefs.json").write_text(json.dumps({"reportProgress": "off"}), encoding="utf-8")
+        self.assertTrue(cli.read_browse_prefs(self.base)["reportProgress"])
+        (state / "browse-prefs.json").write_text(json.dumps({"reportProgress": False}), encoding="utf-8")
+        self.assertFalse(cli.read_browse_prefs(self.base)["reportProgress"])
 
 
 if __name__ == "__main__":

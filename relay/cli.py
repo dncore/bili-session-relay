@@ -698,7 +698,7 @@ def _open_with_browser(args, base, vault, engine, config):
                 return login_session(pw, base, vault, engine, config, relogin=True, no_sync=args.no_sync)
 
             ask = (lambda _state: confirm_login()) if args.notify else None
-            return perform_open(
+            code, status = perform_open(
                 args.target,
                 maintain_once=maintain_once,
                 login_once=login_once,
@@ -706,6 +706,13 @@ def _open_with_browser(args, base, vault, engine, config):
                 ask_login=ask,
                 prepare_danmaku=lambda: prepare_danmaku(base, config),
             )
+            if code == 0 and isinstance(status, dict) and status.get("mode") == "bilibili":
+                try:
+                    from .progress import spawn_reporter
+                    spawn_reporter(base, args.target)
+                except Exception:
+                    pass
+            return code, status
     except (BrowserError, BrowserUnavailable):
         return 4, {"state": "browser-unavailable"}
     except (CorruptStore, ValueError):
@@ -873,12 +880,21 @@ def _browse_play_flow(args, base, vault, engine, config):
             extra = {"danmaku": "unavailable"}
         return extra if isinstance(extra, dict) else {"danmaku": "started"}
 
+    def note_playing(url):
+        # Transient: reads PotPlayer's position and sends the web heartbeat until it ends.
+        try:
+            from .progress import spawn_reporter
+            spawn_reporter(base, url)
+        except Exception:
+            pass
+
     def play(_url):
         if recently_checked():
             # Session confirmed a moment ago and unchanged since: skip the
             # headless-browser round trip, just report the cached outcome.
             merged = {"state": "ready", "sync": "unchanged", "generation": checked["generation"], "cached": True}
             merged.update(start_danmaku())
+            note_playing(_url)
             return 0, merged
         try:
             from playwright.sync_api import sync_playwright, Error as BrowserError
@@ -899,6 +915,7 @@ def _browse_play_flow(args, base, vault, engine, config):
             checked["generation"] = status.get("generation")
             merged = dict(status)
             merged.update(start_danmaku())
+            note_playing(_url)
             return code, merged
         forget_check()
         return code, status
@@ -960,7 +977,10 @@ def read_browse_prefs(base):
     density = data.get("density")
     if isinstance(density, bool) or not isinstance(density, (int, float)) or not (DENSITY_RANGE[0] <= float(density) <= DENSITY_RANGE[1]):
         density = 1.0
-    return {"onEnded": on_ended, "density": round(float(density), 3)}
+    report = data.get("reportProgress")
+    if not isinstance(report, bool):
+        report = True
+    return {"onEnded": on_ended, "density": round(float(density), 3), "reportProgress": report}
 
 
 def write_browse_prefs(base, prefs):
@@ -977,7 +997,7 @@ def browse_settings(base, config):
     danmaku = read_danmaku_settings(config) if config is not None else None
     danmaku = danmaku or DANMAKU_FALLBACK
     return {
-        "video": {"onEnded": prefs["onEnded"]},
+        "video": {"onEnded": prefs["onEnded"], "reportProgress": prefs["reportProgress"]},
         "danmaku": {
             "enable": bool(danmaku["enable"]),
             "font": danmaku["font"],
@@ -1013,6 +1033,13 @@ def update_browse_settings(base, config, payload):
             raise ValueError("Invalid onEnded")
         if prefs["onEnded"] != value:
             prefs["onEnded"] = value
+            changed_prefs = True
+    if video is not None and "reportProgress" in video:
+        value = video.get("reportProgress")
+        if not isinstance(value, bool):
+            raise ValueError("Invalid reportProgress")
+        if prefs["reportProgress"] != value:
+            prefs["reportProgress"] = value
             changed_prefs = True
     style_updates = {}
     if danmaku is not None:

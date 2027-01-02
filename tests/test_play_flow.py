@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from relay import cli
+from relay import cli, progress
 from relay.state import Engine
 from relay.vault import Vault
 
@@ -37,6 +37,7 @@ class PlayFlowCacheTests(unittest.TestCase):
         self.danmaku = mock.Mock(return_value={"danmaku": "running"})
         self.login_session = mock.Mock(return_value=(0, {"state": "ready"}))
         self.logout_session = mock.Mock(return_value=(0, {"state": "logged-out"}))
+        self.reporter = mock.Mock(return_value=True)
         fake_module = types.SimpleNamespace(sync_playwright=lambda: _FakePlaywrightManager(), Error=RuntimeError)
         self.patches = [
             mock.patch.dict(sys.modules, {"playwright.sync_api": fake_module}),
@@ -45,6 +46,7 @@ class PlayFlowCacheTests(unittest.TestCase):
             mock.patch.object(cli, "instance_lock", lambda base, timeout=None: contextlib.nullcontext()),
             mock.patch.object(cli, "login_session", self.login_session),
             mock.patch.object(cli, "logout_session", self.logout_session),
+            mock.patch.object(progress, "spawn_reporter", self.reporter),
         ]
         for patch in self.patches:
             patch.start()
@@ -147,6 +149,34 @@ class PlayFlowCacheTests(unittest.TestCase):
         code, status = self.play("u4")
         self.assertEqual(code, 3)
         self.assertEqual(self.maintain.call_count, 4)
+
+    def test_a_successful_play_starts_the_progress_reporter(self):
+        url = "https://www.bilibili.com/video/BV1Fake00001"
+        code, status = self.play(url)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.reporter.call_args_list, [mock.call(self.base, url)])
+        # the cached fast path starts one too (it is still a new playback)
+        url2 = "https://www.bilibili.com/video/BV1Fake00002?p=2"
+        code, status = self.play(url2)
+        self.assertTrue(status["cached"])
+        self.assertEqual(self.reporter.call_args_list[-1], mock.call(self.base, url2))
+        self.assertEqual(self.reporter.call_count, 2)
+
+    def test_a_failed_check_never_starts_the_reporter(self):
+        self.maintain.return_value = (3, {"state": "login-required"})
+        code, status = self.play("https://www.bilibili.com/video/BV1Fake00001")
+        self.assertEqual(code, 3)
+        self.assertEqual(self.reporter.call_count, 0)
+        self.maintain.return_value = (0, {"state": "ready", "generation": 1, "sync": "failed"})
+        code, status = self.play("https://www.bilibili.com/video/BV1Fake00001")
+        self.assertEqual(status.get("sync"), "failed")
+        self.assertEqual(self.reporter.call_count, 0)
+
+    def test_a_reporter_failure_never_breaks_playback(self):
+        self.reporter.side_effect = OSError("cannot spawn")
+        code, status = self.play("https://www.bilibili.com/video/BV1Fake00001")
+        self.assertEqual(code, 0)
+        self.assertEqual(status["state"], "ready")
 
     def test_danmaku_failure_still_reports_ready(self):
         self.danmaku.side_effect = RuntimeError("boom")
