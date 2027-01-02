@@ -366,6 +366,8 @@ class BrowseServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("image/svg+xml", headers.get("Content-Type", ""))
         self.assertTrue(body.startswith(b"<svg"))
+        # glyphs are never cached: a running service always answers with its own bytes
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
         status, _headers, _body = get(self.base + "/icons/home")
         self.assertEqual(status, 200)
         status, _headers, _body = get(self.base + "/icons/nope")

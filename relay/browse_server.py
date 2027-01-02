@@ -1221,7 +1221,9 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
                 return
             svg = browse_icons.glyph(name)
             if svg is not None:
-                self._send(200, svg, "image/svg+xml", head, cache="max-age=3600")
+                # Glyphs change with the code, not with the URL history: never let a
+                # cached copy outlive the running service (the page still adds ?r=).
+                self._send(200, svg, "image/svg+xml", head, cache="no-store")
                 return
             self._json(404, {"ok": False, "state": "not-found"}, head)
             return
