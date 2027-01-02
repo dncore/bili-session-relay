@@ -668,8 +668,65 @@ class BrowseServerTests(unittest.TestCase):
         text = body.decode("utf-8")
         for needle in ("avatarBtn", "meCard", "logoutConfirm", "qrImg", "login",
                        "authorBar", "authorSetsBtn", "scrollbar-gutter", "fmtCount",
-                       "searchHint", "wheel", "font-size: clamp"):
+                       "searchHint", "wheel", "font-size: clamp",
+                       "pullText", "pullFeed", "PULL", "skel-line", "showSkeleton",
+                       "clearSkeleton", "autoScale", "/api/window"):
             self.assertIn(needle, text)
+
+    def test_window_endpoint_and_auto_scale_toggle(self):
+        # No keeper attached (manual browse-serve): reported as unavailable.
+        status, payload = get_json(self.base + "/api/window")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "available": False, "auto_scale": False})
+        status, payload = post_json(self.base + "/api/window", {"auto_scale": True})
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["state"], "unavailable")
+
+        class FakeWindow:
+            def __init__(self):
+                self.value = False
+                self.calls = []
+
+            def get_auto_scale(self):
+                return self.value
+
+            def set_auto_scale(self, value):
+                self.calls.append(value)
+                self.value = bool(value)
+
+        fake = FakeWindow()
+        self.service.window = fake
+        status, payload = get_json(self.base + "/api/window")
+        self.assertEqual(payload, {"ok": True, "available": True, "auto_scale": False})
+        status, payload = post_json(self.base + "/api/window", {"auto_scale": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "available": True, "auto_scale": True})
+        self.assertEqual(fake.calls, [True])
+        status, payload = post_json(self.base + "/api/window", {"auto_scale": False})
+        self.assertEqual(payload, {"ok": True, "available": True, "auto_scale": False})
+        self.assertEqual(fake.calls, [True, False])
+        # Only a JSON boolean is accepted.
+        status, _payload = post_json(self.base + "/api/window", {"auto_scale": "yes"})
+        self.assertEqual(status, 400)
+        status, _payload = post_json(self.base + "/api/window", {})
+        self.assertEqual(status, 400)
+        self.assertEqual(fake.calls, [True, False])
+        # GET is read-only; the toggle needs the JSON POST.
+        status, payload = get_json(self.base + "/api/window")
+        self.assertEqual(payload["auto_scale"], False)
+
+    def test_window_state_with_a_broken_keeper_is_unavailable(self):
+        class Broken:
+            def get_auto_scale(self):
+                raise OSError("gone")
+
+        self.service.window = Broken()
+        status, payload = get_json(self.base + "/api/window")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["available"])
+        status, payload = post_json(self.base + "/api/window", {"auto_scale": True})
+        self.assertFalse(payload["ok"])
 
 
 if __name__ == "__main__":

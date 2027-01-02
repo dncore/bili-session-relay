@@ -221,12 +221,13 @@ class BrowseService:
     """Normalises Bilibili web APIs for the local page and relays play requests."""
 
     def __init__(self, *, cookie, play=None, login=None, logout=None, login_qr=None, fetch=None,
-                 page_path=None, icon_dir=None, state_dir=None, clock=time.time):
+                 page_path=None, icon_dir=None, state_dir=None, clock=time.time, window=None):
         self.cookie = cookie if callable(cookie) else (lambda: str(cookie or ""))
         self.play = play
         self.login = login
         self.logout = logout
         self.login_qr = login_qr
+        self.window = window
         self.fetch = fetch or _fetch_json
         self.page_path = Path(page_path) if page_path is not None else _PAGE
         self.icon_dir = Path(icon_dir) if icon_dir is not None else None
@@ -795,6 +796,27 @@ class BrowseService:
         status = status if isinstance(status, dict) else {}
         return {"ok": code == 0, "state": status.get("state") or ("logged-out" if code == 0 else "error")}
 
+    # ----- list window preferences (auto scale) ------------------------------
+    def window_state(self):
+        """Current window-following preference and whether it can be changed."""
+        if self.window is None:
+            return {"ok": True, "available": False, "auto_scale": False}
+        try:
+            return {"ok": True, "available": True, "auto_scale": bool(self.window.get_auto_scale())}
+        except Exception:
+            return {"ok": True, "available": False, "auto_scale": False}
+
+    def set_window_auto_scale(self, value):
+        if not isinstance(value, bool):
+            raise BrowseError("Invalid auto_scale")
+        if self.window is None:
+            return {"ok": False, "state": "unavailable", "available": False, "auto_scale": False}
+        try:
+            self.window.set_auto_scale(value)
+            return {"ok": True, "available": True, "auto_scale": bool(self.window.get_auto_scale())}
+        except Exception:
+            return {"ok": False, "state": "unavailable", "available": False, "auto_scale": False}
+
     # ----- in-page QR login ------------------------------------------------
     def login_qr_start(self):
         if self.login_qr is None:
@@ -917,6 +939,12 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             except Exception:
                 self._json(500, {"ok": False, "state": "internal-error"}, head)
             return
+        if parsed.path == "/api/window":
+            try:
+                self._json(200, self.server.service.window_state(), head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
         if parsed.path.startswith("/icons/"):
             raw_name = parsed.path[len("/icons/"):]
             name = raw_name[:-4] if raw_name.endswith(".svg") else raw_name
@@ -968,7 +996,7 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             self._json(403, {"ok": False, "state": "forbidden"})
             return
         parsed = urlsplit(self.path)
-        if parsed.path not in {"/api/play", "/api/login", "/api/login/qr", "/api/login/qr/cancel", "/api/logout"}:
+        if parsed.path not in {"/api/play", "/api/login", "/api/login/qr", "/api/login/qr/cancel", "/api/logout", "/api/window"}:
             self._json(404, {"ok": False, "state": "not-found"})
             return
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -999,6 +1027,8 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.service.login_qr_start())
             elif parsed.path == "/api/login/qr/cancel":
                 self._json(200, self.server.service.login_qr_cancel())
+            elif parsed.path == "/api/window":
+                self._json(200, self.server.service.set_window_auto_scale(body.get("auto_scale")))
             else:
                 self._json(200, self.server.service.logout_now())
         except BrowseError as exc:

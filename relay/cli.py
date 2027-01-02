@@ -902,14 +902,15 @@ def browse_serve_mode(args, base, config):
         print_safe({"state": "storage-unavailable"}, 5)
         return 5
     play, login, logout, qr = _browse_play_flow(args, base, vault, engine, config)
+    keeper = make_geometry_keeper(Path(base) / "state") if args.watch_process else None
     service = BrowseService(
         cookie=lambda: _browse_cookie(engine), play=play, login=login, logout=logout, login_qr=qr,
         icon_dir=Path(base) / "cache" / "icons", state_dir=Path(base) / "state",
+        window=keeper,
     )
     idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
     lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime
     port = BROWSE_DEFAULT_PORT if args.port is None else args.port
-    keeper = make_geometry_keeper(Path(base) / "state") if args.watch_process else None
     try:
         server = make_browse_server(port, service=service, idle_timeout=idle, max_lifetime=lifetime,
                                     watch_process=args.watch_process, keeper=keeper)

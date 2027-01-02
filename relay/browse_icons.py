@@ -29,7 +29,14 @@ _SVG_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#
 # button state (grey -> white / pink).
 GLYPHS = {
     "home": _SVG_HEAD + '<path d="M12 3 3 10.2V21h6.2v-5.8h5.6V21H21V10.2z"/></svg>',
-    "dynamic": _SVG_HEAD + '<path d="M13.2 2 4 13.6h5.8L9 22l9.4-11.8h-5.9z"/></svg>',
+    # Four-blade pinwheel with a hub hole, close to Bilibili's "动态" windmill mark.
+    "dynamic": _SVG_HEAD + (
+        '<path fill-rule="evenodd" d="M12 12 L13.8 2.6 C17.2 3.4 19.6 5.8 20.4 8.8 Z '
+        'M12 12 L21.4 10.2 C20.6 13.6 18.2 16 15.2 16.8 Z '
+        'M12 12 L10.2 21.4 C6.8 20.6 4.4 18.2 3.6 15.2 Z '
+        'M12 12 L2.6 13.8 C3.4 10.4 5.8 8 8.8 7.2 Z '
+        'M12 10 A2 2 0 1 0 12 14 A2 2 0 1 0 12 10 Z"/></svg>'
+    ),
     "favorites": _SVG_HEAD + '<path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z"/></svg>',
     "history": _SVG_HEAD + '<path d="M12 3a9 9 0 1 0 8.5 6H18.3A7 7 0 1 1 12 5c1.9 0 3.6.8 4.9 2H13v2h7V2h-2v2.4A8.9 8.9 0 0 0 12 3z"/><path d="M11 7h2v5.4l3.8 2.2-1 1.7-4.8-2.8z"/></svg>',
     "related": _SVG_HEAD + '<path d="M3 5h18v2H3zM3 10h12v2H3zM3 15h12v2H3z"/><path d="M18 13.5v7l5-3.5z"/></svg>',

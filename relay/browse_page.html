@@ -129,9 +129,39 @@
 
   #toast { position: fixed; left: 50%; bottom: .9rem; transform: translateX(-50%); background: rgba(0, 0, 0, .86); color: #fff; padding: .4rem .8rem; border-radius: .9rem; display: none; z-index: 60; max-width: 92%; text-align: center; font-size: .95rem; }
   #toast button { margin-left: .5rem; background: var(--accent); color: #fff; }
+
+  /* pull-to-refresh: a pill that slides from the top edge while overscrolling at the top */
+  #pull { position: fixed; left: 50%; top: 0; z-index: 9; display: inline-flex; align-items: center; gap: .35rem;
+          height: 1.9rem; padding: 0 .75rem; border-radius: 0 0 .95rem .95rem; background: var(--panel);
+          border: 1px solid #2f3337; border-top: 0; color: var(--muted); font-size: .88rem; white-space: nowrap;
+          box-shadow: 0 .35rem .9rem rgba(0, 0, 0, .45); will-change: transform; pointer-events: none;
+          transform: translate(-50%, -46px); }
+  #pull .icon { width: 1.05rem; height: 1.05rem; }
+  #pull.ready { color: var(--accent); }
+  #pull.refreshing .icon { animation: spin .8s linear infinite; }
+  #pull.spring { transition: transform .46s cubic-bezier(.34, 1.45, .64, 1); }
+  #list.spring { transition: transform .46s cubic-bezier(.34, 1.45, .64, 1); }
+
+  /* first-screen skeleton (shimmer) */
+  .card.skel { pointer-events: none; cursor: default; }
+  .card.skel:hover { background: transparent; }
+  .skel-block, .skel-line { position: relative; overflow: hidden; background: #23262a; }
+  .skel-line { height: .78rem; border-radius: .3rem; margin-top: .42rem; }
+  .skel-line.l1 { width: 94%; margin-top: .1rem; }
+  .skel-line.l2 { width: 76%; }
+  .skel-line.l3 { width: 46%; }
+  .skel-block::after, .skel-line::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+      background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.07) 50%, rgba(255,255,255,0) 100%);
+      animation: shimmer 1.25s ease-in-out infinite; }
+  @keyframes shimmer { to { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    #pull.spring, #list.spring { transition: none; }
+    .skel-block::after, .skel-line::after { animation: none; }
+  }
 </style>
 </head>
 <body>
+<div id="pull" aria-hidden="true"><i class="icon" id="pullIcon"></i><span id="pullText">下拉刷新</span></div>
 <header>
   <div class="row" id="topRow">
     <nav class="row" id="tabs">
@@ -181,6 +211,10 @@
     <div class="pgroup">
       <label class="pcheck"><input type="checkbox" id="hideVertical"> 隐藏竖屏视频</label>
       <div class="phint">竖屏按视频画幅判断（高 &gt; 宽），需要逐条向 B 站查询，首次开启会稍慢。</div>
+    </div>
+    <div class="pgroup">
+      <label class="pcheck"><input type="checkbox" id="autoScale"> 窗口自动缩放（跟随 PotPlayer 主窗口）</label>
+      <div class="phint" id="autoScaleHint">开启后，移动 PotPlayer 主窗口或改变其大小时，列表窗口按比例跟随并保持在显示器工作区内。</div>
     </div>
     <div class="pfoot">
       <button type="button" id="resetPrefs">恢复默认</button>
@@ -261,9 +295,15 @@
   var loginEl = document.getElementById("login");
   var qrImg = document.getElementById("qrImg");
   var qrMsg = document.getElementById("qrMsg");
+  var pullEl = document.getElementById("pull");
+  var pullIcon = document.getElementById("pullIcon");
+  var pullText = document.getElementById("pullText");
+  var autoScaleInput = document.getElementById("autoScale");
+  var autoScaleHint = document.getElementById("autoScaleHint");
 
-  var DEFAULTS = { cols: 1, minDur: "", maxDur: "", hideVertical: false };
+  var DEFAULTS = { cols: 1, minDur: "", maxDur: "", hideVertical: false, autoScale: false };
   var prefs = loadPrefs();
+  var windowApi = { available: false };
 
   var session = { state: "unknown" };
   var viewCache = {};
@@ -285,11 +325,11 @@
       if (raw) {
         var p = JSON.parse(raw) || {};
         function num(v) { return (typeof v === "number" && isFinite(v) && v >= 0) ? v : ""; }
-        return { cols: p.cols === 2 ? 2 : 1, minDur: num(p.minDur), maxDur: num(p.maxDur), hideVertical: !!p.hideVertical };
+        return { cols: p.cols === 2 ? 2 : 1, minDur: num(p.minDur), maxDur: num(p.maxDur), hideVertical: !!p.hideVertical, autoScale: !!p.autoScale };
       }
       var cols = localStorage.getItem("biliBrowseCols") === "2" ? 2 : 1;
-      return { cols: cols, minDur: "", maxDur: "", hideVertical: false };
-    } catch (e) { return { cols: 1, minDur: "", maxDur: "", hideVertical: false }; }
+      return { cols: cols, minDur: "", maxDur: "", hideVertical: false, autoScale: false };
+    } catch (e) { return { cols: 1, minDur: "", maxDur: "", hideVertical: false, autoScale: false }; }
   }
   function savePrefs() {
     try {
@@ -315,6 +355,11 @@
     minInput.value = prefs.minDur === "" ? "" : String(prefs.minDur);
     maxInput.value = prefs.maxDur === "" ? "" : String(prefs.maxDur);
     hideVertInput.checked = !!prefs.hideVertical;
+    autoScaleInput.checked = windowApi.available && !!prefs.autoScale;
+    autoScaleInput.disabled = !windowApi.available;
+    autoScaleHint.textContent = windowApi.available
+      ? "开启后，移动 PotPlayer 主窗口或改变其大小时，列表窗口按比例跟随并保持在显示器工作区内。"
+      : "仅在 PotPlayer 中通过 F8 打开列表页时可用（当前由手动启动的本地服务提供，未启用窗口跟随）。";
     settingsBtn.classList.toggle("has-filter", filtersActive());
   }
 
@@ -397,14 +442,93 @@
     if (smooth.target > max) smooth.target = max;
     var cur = window.scrollY;
     var diff = smooth.target - cur;
-    if (Math.abs(diff) < 1.5) { window.scrollTo(0, smooth.target); smooth.target = null; smooth.last = 0; return; }
+    if (Math.abs(diff) < 2) { window.scrollTo(0, smooth.target); smooth.target = null; smooth.last = 0; return; }
     var dt = (smooth.last && ts) ? Math.min(64, Math.max(0, ts - smooth.last)) : 16.7;
     smooth.last = ts || 0;
     var factor = 1 - Math.exp(-dt / 60);
-    window.scrollTo(0, cur + diff * factor);
+    var next = cur + diff * factor;
+    // Integer scroll offsets can round back to the current position; snap instead of stalling.
+    if (Math.abs(next - cur) < 1 || Math.abs(next - smooth.target) < 1) next = smooth.target;
+    window.scrollTo(0, next);
+    if (next === smooth.target) { smooth.target = null; smooth.last = 0; return; }
     smooth.raf = requestAnimationFrame(smoothStep);
   }
   function startSmooth() { if (!smooth.raf) { smooth.last = 0; smooth.raf = requestAnimationFrame(smoothStep); } }
+
+  // ----- pull-to-refresh at the top (overscroll with a soft spring) ---------
+  // Concept follows the familiar mobile pull-to-refresh patterns: a short
+  // resistive travel (rubber band), a wake-up threshold made of distance, the
+  // number of wheel events and how long the gesture has lasted, then a spring
+  // that carries the indicator in/out. Releasing early springs back quietly.
+  var PULL = {
+    max: 96,       // furthest the indicator can travel (px)
+    scale: 240,    // resistance: travel = max * (1 - e^(-raw / scale))
+    trigger: 300,  // raw wheel distance while pinned at the top ...
+    events: 4,     // ... across at least this many wheel events ...
+    dwell: 300,    // ... and the gesture must have lasted this long (ms)
+    gap: 220,      // a pause longer than this ends the gesture
+    hold: 46,      // indicator resting offset while a refresh runs
+    ready: 68      // travel shown as "ready" (== trigger)
+  };
+  var pull = { state: "idle", raw: 0, events: 0, start: 0, last: 0, value: 0, timer: 0 };
+
+  function applyPull(value, ready, animate) {
+    pull.value = value;
+    pullEl.classList.toggle("spring", !!animate);
+    listEl.classList.toggle("spring", !!animate);
+    pullEl.style.transform = "translate(-50%, " + Math.round((value - 46) * 10) / 10 + "px)";
+    listEl.style.transform = value > 0.01 ? "translateY(" + Math.round(value * 10) / 10 + "px)" : "";
+    pullEl.classList.toggle("ready", !!ready);
+    pullEl.classList.toggle("refreshing", pull.state === "refreshing");
+    if (pull.state === "refreshing") { pullIcon.style.transform = ""; pullText.textContent = "正在刷新…"; return; }
+    var progress = Math.max(0, Math.min(1, value / PULL.ready));
+    pullIcon.style.transform = "rotate(" + Math.round(progress * 320) + "deg)";
+    pullText.textContent = ready ? "松开刷新" : "下拉刷新";
+  }
+  function pullAbort(instant) {
+    if (pull.state === "refreshing") return;
+    clearTimeout(pull.timer);
+    pull.timer = 0; pull.raw = 0; pull.events = 0; pull.state = "idle";
+    if (pull.value > 0.01 || instant) applyPull(0, false, !instant);
+  }
+  function pullTrigger() {
+    if (pull.state === "refreshing") return;
+    clearTimeout(pull.timer);
+    pull.timer = 0; pull.raw = 0; pull.events = 0; pull.state = "refreshing";
+    applyPull(PULL.hold, false, true);
+    var started = Date.now();
+    refreshCurrent();
+    (function wait() {
+      var done = !current || (!current.loading && current.loaded);
+      if ((done && Date.now() - started >= 380) || Date.now() - started > 6000) { pullFinish(); return; }
+      setTimeout(wait, 60);
+    })();
+  }
+  function pullFinish() {
+    if (pull.state !== "refreshing") return;
+    pull.state = "idle";
+    applyPull(0, false, true);
+    toast("已刷新", 900);
+  }
+  function pullFeed(amount, now) {
+    if (pull.state === "refreshing") return;
+    if (!pull.events) {
+      pull.start = now; pull.raw = 0;
+      // the pill slides out from under the sticky header, so start at its bottom edge
+      var hdr = document.querySelector("header");
+      if (hdr) pullEl.style.top = Math.round(hdr.getBoundingClientRect().height) + "px";
+    }
+    pull.events += 1;
+    pull.last = now;
+    pull.raw += amount;
+    var ready = pull.raw >= PULL.trigger && pull.events >= PULL.events && (now - pull.start) >= PULL.dwell;
+    if (ready) { pullTrigger(); return; }
+    var value = PULL.max * (1 - Math.exp(-pull.raw / PULL.scale));
+    applyPull(value, false, false);
+    clearTimeout(pull.timer);
+    pull.timer = setTimeout(function () { pull.timer = 0; pullAbort(false); }, PULL.gap);
+  }
+
   window.addEventListener("wheel", function (ev) {
     if (ev.ctrlKey || ev.defaultPrevented) return;
     var t = ev.target;
@@ -414,14 +538,17 @@
     else if (ev.deltaMode === 2) delta *= window.innerHeight;
     if (!delta) return;
     ev.preventDefault();
+    var atTop = (smooth.target === null) ? (window.scrollY <= 0) : (smooth.target <= 0);
+    if (atTop && delta < 0) { pullFeed(-delta, performance.now()); return; }
+    if (delta > 0 && pull.value > 0.01) pullAbort(false);
     var base = (smooth.target === null) ? window.scrollY : smooth.target;
     smooth.target = Math.max(0, Math.min(maxScroll(), base + delta));
     startSmooth();
   }, { passive: false });
-  window.addEventListener("mousedown", function () { cancelSmooth(); });
+  window.addEventListener("mousedown", function () { cancelSmooth(); pullAbort(false); });
   window.addEventListener("keydown", function (ev) {
     var keys = ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "End", " "];
-    if (keys.indexOf(ev.key) >= 0) smooth.target = null;
+    if (keys.indexOf(ev.key) >= 0) { smooth.target = null; pullAbort(false); }
   });
 
   // ----- views and cards ---------------------------------------------------
@@ -615,6 +742,41 @@
     if (added) listEl.appendChild(frag);
     return added;
   }
+  // ----- first-screen skeleton ------------------------------------------------
+  function skelCard() {
+    var node = document.createElement("div");
+    node.className = "card skel";
+    var thumb = document.createElement("div");
+    thumb.className = "thumb skel-block";
+    var info = document.createElement("div");
+    info.className = "info";
+    ["l1", "l2", "l3"].forEach(function (cls) {
+      var line = document.createElement("div");
+      line.className = "skel-line " + cls;
+      info.appendChild(line);
+    });
+    node.appendChild(thumb);
+    node.appendChild(info);
+    return node;
+  }
+  function hasSkeleton() { return !!listEl.querySelector(".card.skel"); }
+  function clearSkeleton() {
+    Array.prototype.forEach.call(listEl.querySelectorAll(".card.skel"), function (n) { n.remove(); });
+  }
+  function showSkeleton() {
+    if (hasSkeleton()) return;
+    var count = prefs.cols === 2 ? 8 : Math.max(8, Math.min(16, Math.ceil(window.innerHeight / 72)));
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < count; i++) frag.appendChild(skelCard());
+    listEl.appendChild(frag);
+  }
+  function skeletonWanted(v) {
+    if (!v || v.note) return false;
+    if (v.items.length) return false;
+    if (v.loaded && v.done) return false;
+    return !!(v.loading || (!v.loaded && !v.done));
+  }
+
   function renderAll(v) {
     v.nodes = {};
     v.hidden = 0;
@@ -627,6 +789,7 @@
     });
     listEl.appendChild(frag);
     updateNote(v);
+    if (v === current && skeletonWanted(v)) showSkeleton();
   }
 
   function viewportShort() {
@@ -660,12 +823,13 @@
       v.hidden = 0;
       v.streak = 0;
       v.note = "";
-      if (v === current) { v.nodes = {}; listEl.textContent = ""; }
+      if (v === current) { v.nodes = {}; listEl.textContent = ""; if (skeletonWanted(v)) showSkeleton(); }
     }
     if (v.loading || v.done) return;
     if (v.kind === "related" && !v.bvid) {
       v.loaded = true; v.done = true; v.note = "先播放一个视频才会出现相关推荐";
-      updateNote(v); return;
+      if (v === current) { clearSkeleton(); updateNote(v); }
+      return;
     }
     v.loading = true;
     var seq = v.seq;
@@ -677,11 +841,12 @@
       if (!data.ok) {
         v.done = true;
         v.note = "加载失败：" + ((data && (data.detail || data.state)) || "未知错误");
-        if (v === current) { showError(data); updateNote(v); }
+        if (v === current) { clearSkeleton(); showError(data); updateNote(v); }
         return;
       }
       var items = data.items || [];
       if (data.sets) { authorSets[v.mid] = data.sets; }
+      if (v === current) clearSkeleton();
       var added = (v === current) ? appendNodes(v, items) : collect(v, items);
       if (added > 0) v.streak = 0; else v.streak += 1;
       var next = data.next || "";
@@ -702,7 +867,7 @@
       v.loading = false;
       v.done = true;
       v.note = "本地服务无响应";
-      if (v === current) { toast("本地服务无响应", 3000); updateNote(v); }
+      if (v === current) { clearSkeleton(); toast("本地服务无响应", 3000); updateNote(v); }
     });
   }
 
@@ -772,6 +937,7 @@
     if (view.kind === "author_sets" && authorSets[view.mid] !== undefined && authorSets[view.mid].length) {
       view = setView(view.mid, authorSets[view.mid][0], view.authorName);
     }
+    pullAbort(true);
     if (current) current.scrollY = window.scrollY;
     if (current && !isAuthorKind(current.kind) && isAuthorKind(view.kind)) lastBrowseView = current;
     current = view;
@@ -786,6 +952,12 @@
 
   // ----- tabs, favorites, author, search ------------------------------------
   function openTab(kind) {
+    // Clicking the already-highlighted tab: back to the top, or refresh if already there.
+    if (current && current.tab === kind) {
+      if (window.scrollY <= 0) { refreshCurrent(); toast("已刷新", 900); }
+      else { smooth.target = 0; startSmooth(); }
+      return;
+    }
     if (kind === "home") { switchTo(getView("home", { tab: "home" })); return; }
     if (kind === "dynamic") { switchTo(getView("dynamic", { tab: "dynamic" })); return; }
     if (kind === "history") { switchTo(getView("history", { tab: "history" })); return; }
@@ -1023,6 +1195,25 @@
     return true;
   }
 
+  // ----- list window auto scale (server-side keeper) -----------------------------
+  function refreshWindowState() {
+    return fetchJson("/api/window").then(function (data) {
+      if (!data || !data.ok) return;
+      windowApi.available = !!data.available;
+      if (windowApi.available) { prefs.autoScale = !!data.auto_scale; savePrefs(); }
+      applyPrefs();
+    }).catch(function () {});
+  }
+  function setAutoScale(next) {
+    return fetch("/api/window", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_scale: !!next })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data && data.ok) { prefs.autoScale = !!data.auto_scale; savePrefs(); applyPrefs(); return true; }
+      return false;
+    }).catch(function () { return false; });
+  }
+
   // ----- settings panel -------------------------------------------------------
   function openPanel(show) {
     panel.hidden = !show;
@@ -1108,6 +1299,7 @@
     if (!b) return;
     prefs.cols = Number(b.getAttribute("data-cols")) === 2 ? 2 : 1;
     savePrefs(); applyPrefs();
+    if (hasSkeleton()) { clearSkeleton(); showSkeleton(); }
     ensureFilled(current);
   });
   minInput.addEventListener("change", onDurationChange);
@@ -1119,9 +1311,22 @@
     reapplyFilters(true);
   });
   document.getElementById("resetPrefs").addEventListener("click", function () {
-    prefs = { cols: DEFAULTS.cols, minDur: DEFAULTS.minDur, maxDur: DEFAULTS.maxDur, hideVertical: DEFAULTS.hideVertical };
+    var prevAuto = prefs.autoScale;
+    prefs = { cols: DEFAULTS.cols, minDur: DEFAULTS.minDur, maxDur: DEFAULTS.maxDur, hideVertical: DEFAULTS.hideVertical, autoScale: DEFAULTS.autoScale };
     savePrefs(); applyPrefs();
+    if (windowApi.available && prevAuto !== prefs.autoScale) {
+      setAutoScale(prefs.autoScale).then(function (ok) { if (!ok) toast("窗口设置未能恢复", 1800); });
+    }
     if (current) { renderAll(current); ensureFilled(current); }
+  });
+  autoScaleInput.addEventListener("change", function () {
+    var next = !!autoScaleInput.checked;
+    autoScaleInput.disabled = true;
+    setAutoScale(next).then(function (ok) {
+      autoScaleInput.disabled = !windowApi.available;
+      if (ok) toast(next ? "窗口自动缩放已开启" : "窗口自动缩放已关闭", 1400);
+      else { autoScaleInput.checked = !!prefs.autoScale; toast("窗口设置未能生效", 2000); }
+    });
   });
 
   searchForm.addEventListener("submit", function (event) {
@@ -1179,6 +1384,7 @@
   initChrome();
   applyPrefs();
   refreshSession();
+  refreshWindowState();
   switchTo(getView("home", { tab: "home" }));
   setInterval(function () { fetch("/api/ping").catch(function () {}); }, 30000);
 })();
