@@ -44,11 +44,13 @@ from .dpapi import _crypt
 from .locking import LockTimeout, instance_lock
 from .open_flow import perform_open
 from .potplayer import (
+    apply_danmaku_settings,
     clear_cookie,
     default_config,
     launch_potplayer,
     local_server_port,
     read_danmaku_config,
+    read_danmaku_settings,
     restore_danmaku_config,
     sync_config,
     sync_danmaku_config,
@@ -893,6 +895,109 @@ def _browse_play_flow(args, base, vault, engine, config):
     return play, login, logout, qr
 
 
+# ----- browse page settings (video autoplay / danmaku style) -----------------
+BROWSE_PREFS_NAME = "browse-prefs.json"
+ON_ENDED_CHOICES = ("pause", "next")
+DENSITY_RANGE = (0.2, 1.0)
+DANMAKU_STYLE_KEYS = ("enable", "font", "fontSize", "opacity", "displayArea", "stayTime")
+DANMAKU_FALLBACK = {"enable": False, "font": "微软雅黑", "fontSize": 30.0, "opacity": 0.8, "displayArea": 0.8, "stayTime": 15.0}
+
+
+def browse_prefs_path(base):
+    return Path(base) / "state" / BROWSE_PREFS_NAME
+
+
+def read_browse_prefs(base):
+    """Relay-side page preferences: what to do at the end of a video, danmaku density."""
+    try:
+        data = json.loads(browse_prefs_path(base).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    on_ended = data.get("onEnded")
+    if on_ended not in ON_ENDED_CHOICES:
+        on_ended = "pause"
+    density = data.get("density")
+    if isinstance(density, bool) or not isinstance(density, (int, float)) or not (DENSITY_RANGE[0] <= float(density) <= DENSITY_RANGE[1]):
+        density = 1.0
+    return {"onEnded": on_ended, "density": round(float(density), 3)}
+
+
+def write_browse_prefs(base, prefs):
+    path = browse_prefs_path(base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(path.name + ".tmp")
+    staged.write_text(json.dumps(prefs), encoding="utf-8")
+    os.replace(staged, path)
+
+
+def browse_settings(base, config):
+    """Settings shown on the local page: video playback + danmaku style."""
+    prefs = read_browse_prefs(base)
+    danmaku = read_danmaku_settings(config) if config is not None else None
+    danmaku = danmaku or DANMAKU_FALLBACK
+    return {
+        "video": {"onEnded": prefs["onEnded"]},
+        "danmaku": {
+            "enable": bool(danmaku["enable"]),
+            "font": danmaku["font"],
+            "fontSize": float(danmaku["fontSize"]),
+            "opacity": float(danmaku["opacity"]),
+            "displayArea": float(danmaku["displayArea"]),
+            "stayTime": float(danmaku["stayTime"]),
+            "density": prefs["density"],
+        },
+    }
+
+
+def update_browse_settings(base, config, payload):
+    """Apply a partial settings update from the page and return the new settings.
+
+    Video preferences live in state/browse-prefs.json; the danmaku style is
+    written into the danmaku block of Bilibili_Config.json (the parser picks
+    it up on the next play without a restart).
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid settings")
+    video = payload.get("video")
+    danmaku = payload.get("danmaku")
+    if video is not None and not isinstance(video, dict):
+        raise ValueError("Invalid video settings")
+    if danmaku is not None and not isinstance(danmaku, dict):
+        raise ValueError("Invalid danmaku settings")
+    prefs = read_browse_prefs(base)
+    changed_prefs = False
+    if video is not None and "onEnded" in video:
+        value = video.get("onEnded")
+        if value not in ON_ENDED_CHOICES:
+            raise ValueError("Invalid onEnded")
+        if prefs["onEnded"] != value:
+            prefs["onEnded"] = value
+            changed_prefs = True
+    style_updates = {}
+    if danmaku is not None:
+        for key, value in danmaku.items():
+            if key == "density":
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not (DENSITY_RANGE[0] <= float(value) <= DENSITY_RANGE[1]):
+                    raise ValueError("Invalid density")
+                value = round(float(value), 3)
+                if abs(prefs["density"] - value) > 1e-9:
+                    prefs["density"] = value
+                    changed_prefs = True
+            elif key in DANMAKU_STYLE_KEYS:
+                style_updates[key] = value
+            else:
+                raise ValueError("Unknown danmaku setting")
+    if style_updates:
+        if config is None:
+            raise ValueError("Bilibili config not found")
+        apply_danmaku_settings(config, style_updates, backup_dir=Path(base) / "backups")
+    if changed_prefs:
+        write_browse_prefs(base, prefs)
+    return browse_settings(base, config)
+
+
 def browse_serve_mode(args, base, config):
     try:
         tighten(base)
@@ -907,6 +1012,8 @@ def browse_serve_mode(args, base, config):
         cookie=lambda: _browse_cookie(engine), play=play, login=login, logout=logout, login_qr=qr,
         icon_dir=Path(base) / "cache" / "icons", state_dir=Path(base) / "state",
         window=keeper,
+        settings_get=lambda: browse_settings(base, config),
+        settings_set=lambda payload: update_browse_settings(base, config, payload),
     )
     idle = BROWSE_DEFAULT_IDLE_TIMEOUT if args.idle_timeout is None else args.idle_timeout
     lifetime = BROWSE_DEFAULT_MAX_LIFETIME if args.max_lifetime is None else args.max_lifetime

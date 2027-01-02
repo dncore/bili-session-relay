@@ -306,3 +306,135 @@ def read_danmaku_config(path):
     if not isinstance(server, str) or not isinstance(enable, bool):
         return None
     return {"server": server, "enable": enable}
+
+
+# ----- danmaku style settings (edited from the local browse page) ------------
+# The PotPlayer parser reads these fields from Bilibili_Config.json and passes
+# them to the local danmaku helper as query parameters (font, font_size,
+# alpha, display_area, duration_marquee, duration_still).
+DANMAKU_STYLE_DEFAULTS = {
+    "font": "微软雅黑",
+    "fontSize": 30.0,
+    "opacity": 0.8,
+    "displayArea": 0.8,
+    "stayTime": 15.0,
+}
+DANMAKU_STYLE_RANGES = {
+    "fontSize": (12.0, 60.0),
+    "opacity": (0.0, 1.0),
+    "displayArea": (0.1, 1.0),
+    "stayTime": (1.0, 60.0),
+}
+
+
+def read_danmaku_settings(path):
+    """Full danmaku block of the PotPlayer config, with defaults for gaps."""
+    try:
+        data = _parse_allow_comments(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    danmaku = data.get("danmaku") if isinstance(data, dict) else None
+    if not isinstance(danmaku, dict):
+        return None
+    server = danmaku.get("server")
+    enable = danmaku.get("enable")
+    if not isinstance(server, str) or not isinstance(enable, bool):
+        return None
+    out = {"server": server, "enable": enable}
+    font = danmaku.get("font")
+    out["font"] = font.strip()[:64] if isinstance(font, str) and font.strip() else DANMAKU_STYLE_DEFAULTS["font"]
+    for key, default in DANMAKU_STYLE_DEFAULTS.items():
+        if key == "font":
+            continue
+        value = danmaku.get(key)
+        low, high = DANMAKU_STYLE_RANGES[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            value = default
+        out[key] = float(max(low, min(high, float(value))))
+    return out
+
+
+def _validated_style_update(updates):
+    if not isinstance(updates, dict) or not updates:
+        raise ValueError("No danmaku settings supplied")
+    clean = {}
+    for key, value in updates.items():
+        if key == "enable":
+            if not isinstance(value, bool):
+                raise ValueError("enable must be boolean")
+            clean[key] = value
+        elif key == "font":
+            if not isinstance(value, str):
+                raise ValueError("font must be text")
+            text = value.strip()
+            if not text or len(text) > 64 or any(ord(ch) < 32 for ch in text) or any(ch in text for ch in '"{}'):
+                raise ValueError("Invalid font name")
+            clean[key] = text
+        elif key in DANMAKU_STYLE_RANGES:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("%s must be a number" % key)
+            number = float(value)
+            low, high = DANMAKU_STYLE_RANGES[key]
+            if number != number or number < low or number > high:  # NaN or out of range
+                raise ValueError("%s is out of range" % key)
+            clean[key] = round(number, 3)
+        else:
+            raise ValueError("Unknown danmaku setting")
+    return clean
+
+
+def rendered_danmaku_settings(text, updates):
+    """Return *text* with only the given danmaku fields changed.
+
+    Field-level regex substitution keeps comments and unrelated keys intact;
+    the result is re-parsed and compared with the expected structure.
+    """
+    clean = _validated_style_update(updates)
+    matches = list(re.finditer(r'"danmaku"\s*:\s*\{', text))
+    if len(matches) != 1:
+        raise ValueError("PotPlayer config must have exactly one danmaku object")
+    opening = matches[0].end() - 1
+    closing = _matching_brace(text, opening)
+    body = text[opening + 1:closing]
+    new_body = body
+    for key, value in clean.items():
+        if key == "enable":
+            pattern = re.compile(r'("enable"\s*:\s*)(true|false)')
+            replacement = lambda m, v=value: m.group(1) + ("true" if v else "false")
+        elif key == "font":
+            pattern = re.compile(r'("font"\s*:\s*)"(?:[^"\\]|\\.)*"')
+            replacement = lambda m, v=value: m.group(1) + json.dumps(v, ensure_ascii=False)
+        else:
+            pattern = re.compile(r'("' + key + r'"\s*:\s*)-?[0-9]+(?:\.[0-9]+)?')
+            replacement = lambda m, v=value: m.group(1) + json.dumps(v)
+        found = list(pattern.finditer(new_body))
+        if len(found) != 1:
+            raise ValueError("Danmaku object must have exactly one %s field" % key)
+        new_body = pattern.sub(replacement, new_body, count=1)
+    updated = text[:opening + 1] + new_body + text[closing:]
+    before, after = _parse_allow_comments(text), _parse_allow_comments(updated)
+    if not isinstance(before, dict) or not isinstance(before.get("danmaku"), dict) or not isinstance(after, dict):
+        raise ValueError("Unsupported PotPlayer config format")
+    expected = json.loads(json.dumps(before, ensure_ascii=False))
+    for key, value in clean.items():
+        expected["danmaku"][key] = value
+    if after != expected:
+        raise ValueError("Unrelated PotPlayer settings would change")
+    return updated
+
+
+def apply_danmaku_settings(path, updates, *, backup_dir=None):
+    """Persist danmaku style changes to Bilibili_Config.json."""
+    path = Path(path)
+    original = path.read_text(encoding="utf-8-sig")
+    before = _parse_allow_comments(original)
+    danmaku = before.get("danmaku") if isinstance(before, dict) else None
+    if not isinstance(danmaku, dict):
+        raise ValueError("Unsupported PotPlayer config format")
+    clean = _validated_style_update(updates)
+    if all(danmaku.get(key) == value for key, value in clean.items()):
+        return "unchanged"
+    updated = rendered_danmaku_settings(original, clean)
+    _backup(path, backup_dir, "Bilibili_Config.before-style.json")
+    _atomic_write(path, updated)
+    return "updated"

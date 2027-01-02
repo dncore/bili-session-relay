@@ -260,7 +260,7 @@ class DanmakuHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
 
-    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic, state_path=None):
+    def __init__(self, address, service, *, idle_timeout, max_lifetime, clock=time.monotonic, state_path=None, prefs_path=None):
         self.service = service
         self.idle_timeout = float(idle_timeout)
         self.max_lifetime = float(max_lifetime)
@@ -270,6 +270,8 @@ class DanmakuHTTPServer(ThreadingHTTPServer):
         # File written whenever PotPlayer asks for subtitles; other local
         # helpers (the browse page) read it to confirm playback started.
         self.state_path = Path(state_path) if state_path is not None else None
+        # Page preferences (same-screen danmaku density lives here).
+        self.prefs_path = Path(prefs_path) if prefs_path is not None else None
         super().__init__(address, DanmakuRequestHandler)
 
     def get_request(self):
@@ -302,6 +304,20 @@ class DanmakuRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._handle(head=False)
+
+    def _density(self):
+        """Same-screen danmaku density chosen on the local browse page (default 1.0)."""
+        path = getattr(self.server, "prefs_path", None)
+        if path is None:
+            return 1.0
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 1.0
+        value = data.get("density") if isinstance(data, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return 1.0
+        return float(value)
 
     def _record_playback(self, cid):
         path = getattr(self.server, "state_path", None)
@@ -350,6 +366,7 @@ class DanmakuRequestHandler(BaseHTTPRequestHandler):
                 display_area=first("display_area") or 0.8,
                 duration_marquee=first("duration_marquee") or 15.0,
                 duration_still=first("duration_still") or 15.0,
+                density=self._density(),
             )
             body = self.server.service.danmaku_ass(cid, style)
             self._send(200, body, head=head)
@@ -368,13 +385,18 @@ def playback_state_path(base):
     return (Path(base) / "state" / PLAYBACK_STATE_NAME) if base is not None else None
 
 
-def make_server(port=DEFAULT_PORT, *, host=DEFAULT_HOST, base=None, service=None, idle_timeout=DEFAULT_IDLE_TIMEOUT, max_lifetime=DEFAULT_MAX_LIFETIME, clock=time.monotonic, state_path=None):
+BROWSE_PREFS_NAME = "browse-prefs.json"
+
+
+def make_server(port=DEFAULT_PORT, *, host=DEFAULT_HOST, base=None, service=None, idle_timeout=DEFAULT_IDLE_TIMEOUT, max_lifetime=DEFAULT_MAX_LIFETIME, clock=time.monotonic, state_path=None, prefs_path=None):
     if service is None:
         cache_dir = (Path(base) / "cache" / "danmaku") if base is not None else None
         service = DanmakuService(cache_dir=cache_dir)
     if state_path is None:
         state_path = playback_state_path(base)
-    return DanmakuHTTPServer((host, int(port)), service, idle_timeout=idle_timeout, max_lifetime=max_lifetime, clock=clock, state_path=state_path)
+    if prefs_path is None and base is not None:
+        prefs_path = Path(base) / "state" / BROWSE_PREFS_NAME
+    return DanmakuHTTPServer((host, int(port)), service, idle_timeout=idle_timeout, max_lifetime=max_lifetime, clock=clock, state_path=state_path, prefs_path=prefs_path)
 
 
 def serve_until_idle(server):

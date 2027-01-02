@@ -20,6 +20,7 @@ DEFAULT_FONT_SIZE = 30.0
 DEFAULT_OPACITY = 0.8
 DEFAULT_DISPLAY_AREA = 0.8
 DEFAULT_STAY = 15.0
+DEFAULT_DENSITY = 1.0
 _XML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _TEXT_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SCROLL_MODES = {1, 2, 3, 6}
@@ -60,6 +61,7 @@ def normalize_style(
     display_area=DEFAULT_DISPLAY_AREA,
     duration_marquee=DEFAULT_STAY,
     duration_still=DEFAULT_STAY,
+    density=DEFAULT_DENSITY,
 ):
     width = int(_bounded(width, 1920, 640, 7680))
     height = int(_bounded(height, 1080, 360, 4320))
@@ -74,6 +76,8 @@ def normalize_style(
         "display_area": _bounded(display_area, DEFAULT_DISPLAY_AREA, 0.1, 1.0),
         "duration_marquee": _bounded(duration_marquee, DEFAULT_STAY, 1.0, 60.0),
         "duration_still": _bounded(duration_still, DEFAULT_STAY, 1.0, 60.0),
+        # "same-screen density": scales how many lanes (rows) may be in use at once
+        "density": _bounded(density, DEFAULT_DENSITY, 0.2, 1.0),
     }
 
 
@@ -228,7 +232,7 @@ def xml_to_ass(xml_text, **style_options):
     margin = 4.0
     usable_height = max(base_size, height * style["display_area"] - margin * 2.0)
     base_line = max(12.0, base_size * 1.24 + 4.0)
-    lane_count = max(1, int(usable_height // base_line))
+    lane_count = max(1, int((usable_height // base_line) * style["density"]))
     usable_bottom = height * style["display_area"] - margin
     scroll_lanes = [[] for _ in range(lane_count)]
     top_free = [0.0] * lane_count

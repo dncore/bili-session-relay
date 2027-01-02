@@ -107,5 +107,15 @@ class DanmakuConversionTests(unittest.TestCase):
             json_subtitle_to_srt({"unexpected": []})
 
 
+    def test_density_scales_simultaneous_lanes(self):
+        xml = "<i>" + "".join('<d p="1.0,1,25,16777215,0,0,0,%d">弹幕%d</d>' % (i, i) for i in range(30)) + "</i>"
+        full = dialogue_lines(xml_to_ass(xml, width=1280, height=720, font_size=30, display_area=0.8, duration_marquee=10, density=1.0))
+        low = dialogue_lines(xml_to_ass(xml, width=1280, height=720, font_size=30, display_area=0.8, duration_marquee=10, density=0.3))
+        self.assertEqual(len(full), 13)          # int((568 // 41.2) * 1.0) lanes
+        self.assertEqual(len(low), 3)            # int((568 // 41.2) * 0.3) lanes
+        self.assertEqual(normalize_style(density="bad")["density"], 1.0)
+        self.assertEqual(normalize_style(density=0.01)["density"], 0.2)
+        self.assertEqual(normalize_style(density=5)["density"], 1.0)
+
 if __name__ == "__main__":
     unittest.main()

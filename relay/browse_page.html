@@ -21,7 +21,7 @@
   ::-webkit-scrollbar-thumb { background: #3a3e44; border-radius: 5px; border: 2px solid var(--bg); }
   ::-webkit-scrollbar-thumb:hover { background: #4a5058; }
 
-  header { position: sticky; top: 0; z-index: 10; background: var(--bg2); border-bottom: 1px solid var(--line); padding: .45rem .55rem; display: flex; flex-direction: column; gap: .4rem; }
+  header { position: sticky; top: 0; z-index: 30; background: var(--bg2); border-bottom: 1px solid var(--line); padding: .45rem .55rem; display: flex; flex-direction: column; gap: .4rem; }
   .row { display: flex; gap: .35rem; align-items: center; }
   .spacer { flex: 1; }
   button { background: var(--chip); color: #cfd1d4; border: 0; border-radius: .45rem; padding: .3rem .65rem; cursor: pointer; font: inherit; }
@@ -60,14 +60,18 @@
   body.busy .card:not(.pending):not(.handed) { opacity: .55; }
   .thumb { position: relative; flex: 0 0 9.6rem; height: 5.4rem; border-radius: .4rem; overflow: hidden; background: #2a2d31; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .thumbchip { background: rgba(0, 0, 0, .72); color: #fff; border-radius: .25rem; padding: 0 .3rem; font-size: .85rem; line-height: 1.5; display: inline-flex; align-items: center; gap: .15rem; }
-  .thumbchip .icon { width: .9rem; height: .9rem; }
-  .dur { position: absolute; right: .3rem; bottom: .3rem; }
-  .cstats { position: absolute; left: .3rem; bottom: .3rem; display: flex; gap: .25rem; max-width: calc(100% - 4rem); overflow: hidden; }
-  .bar { position: absolute; left: 0; bottom: 0; height: .2rem; background: var(--accent); }
-  .badge { position: absolute; left: .3rem; top: .3rem; background: var(--accent); color: #fff; border-radius: .2rem; padding: 0 .3rem; font-size: .8rem; display: none; }
+  /* Bilibili-style scrim: the cover fades to black at the bottom, the stat text
+     itself carries no box (white text + soft shadow over the gradient). */
+  .thumb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 50%; z-index: 1; pointer-events: none;
+                  background: linear-gradient(to top, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, .46) 42%, rgba(0, 0, 0, 0) 100%); }
+  .thumbchip { background: none; color: #fff; padding: 0 .1rem; font-size: .82rem; line-height: 1.5; display: inline-flex; align-items: center; gap: .15rem; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .9); }
+  .thumbchip .icon { width: .85rem; height: .85rem; flex: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .7)); }
+  .dur { position: absolute; right: .3rem; bottom: .3rem; z-index: 2; }
+  .cstats { position: absolute; left: .3rem; bottom: .3rem; z-index: 2; display: flex; gap: .28rem; max-width: calc(100% - 2.9rem); overflow: hidden; }
+  .bar { position: absolute; left: 0; bottom: 0; height: .2rem; background: var(--accent); z-index: 3; }
+  .badge { position: absolute; left: .3rem; top: .3rem; z-index: 3; background: var(--accent); color: #fff; border-radius: .2rem; padding: 0 .3rem; font-size: .8rem; display: none; }
   .card.playing .badge, .card.handed .badge { display: block; }
-  .mask { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: .25rem; background: rgba(0, 0, 0, .62); color: #fff; font-size: .85rem; text-align: center; padding: .15rem; }
+  .mask { position: absolute; inset: 0; z-index: 4; display: none; align-items: center; justify-content: center; flex-direction: column; gap: .25rem; background: rgba(0, 0, 0, .62); color: #fff; font-size: .85rem; text-align: center; padding: .15rem; }
   .card.pending .mask, .card.handed .mask { display: flex; }
   .card.playing .mask { display: none; }
   .spin { width: 1.3rem; height: 1.3rem; border: 2px solid rgba(255, 255, 255, .3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -88,7 +92,7 @@
   main.grid2 .sub { font-size: .85rem; }
 
   #panel, #meCard { position: absolute; right: .5rem; top: calc(100% - .1rem); background: var(--panel); border: 1px solid #2f3337; border-radius: .7rem; padding: .7rem .8rem; display: flex; flex-direction: column; gap: .6rem; box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .5); z-index: 20; font-size: .92rem; }
-  #panel { width: 19rem; }
+  #panel { width: 19.5rem; max-height: calc(100vh - 7.8rem); overflow-y: auto; overscroll-behavior: contain; }
   #meCard { width: 17rem; }
   .pgroup { display: flex; flex-direction: column; gap: .25rem; }
   .plabel { color: var(--muted); font-size: .86rem; }
@@ -156,8 +160,69 @@
   @keyframes shimmer { to { transform: translateX(100%); } }
   @media (prefers-reduced-motion: reduce) {
     #pull.spring, #list.spring { transition: none; }
+    #np { transition: none; }
     .skel-block::after, .skel-line::after { animation: none; }
   }
+
+  /* ----- playing-now drawer (single instance: #np exists once in the markup) ----- */
+  #np { position: fixed; left: 0; right: 0; bottom: 0; z-index: 28; display: flex; flex-direction: column;
+        height: clamp(14rem, 46vh, 26rem); max-height: 78vh; background: #1b1d20; border-top: 1px solid #2f3337;
+        border-radius: .9rem .9rem 0 0; box-shadow: 0 -.5rem 1.4rem rgba(0, 0, 0, .5);
+        transform: translateY(100%); transition: transform .34s cubic-bezier(.22, 1.25, .36, 1); will-change: transform; }
+  #np.collapsed { transform: translateY(calc(100% - 1.6rem)); }
+  #np.peek { transform: translateY(0); }
+  #np.instant { transition: none; }
+  .np-handle { flex: none; height: 1.6rem; width: 100%; background: transparent; border: 0; border-radius: .9rem .9rem 0 0;
+               padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .np-handle:hover { background: #23262b; }
+  .np-grip { display: block; width: 3.6rem; height: .3rem; border-radius: 999px; background: #8a9099; transition: background .15s; }
+  .np-handle:hover .np-grip { background: #d5dae2; }
+  .np-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 .75rem .55rem; gap: .4rem; }
+  .np-head { flex: none; display: flex; flex-direction: column; gap: .12rem; padding-right: 2rem; }
+  .np-title { font-weight: 600; font-size: 1.02rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .np-meta { color: var(--muted); font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-tabs { flex: none; display: flex; gap: .35rem; align-items: center; }
+  .np-tabs button { padding: .16rem .65rem; font-size: .9rem; background: var(--chip); color: #b9bdc3; }
+  .np-tabs button.on { background: var(--accent); color: #fff; }
+  .np-tabs .np-sort { margin-left: auto; display: inline-flex; gap: .25rem; }
+  .np-tabs .np-sort button { padding: .12rem .5rem; font-size: .84rem; }
+  .np-pane { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .1rem .15rem .5rem; font-size: .95rem; line-height: 1.55; }
+  .np-pane::-webkit-scrollbar { width: 8px; }
+  .np-desc { white-space: pre-wrap; word-break: break-word; color: #d5d7da; }
+  .np-empty { color: var(--muted); padding: .6rem 0; }
+  .np-label { color: var(--muted); font-size: .84rem; margin: .5rem 0 .2rem; }
+  .np-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .np-chip { background: var(--chip); color: #c9cdd3; border-radius: .8rem; padding: .06rem .55rem; font-size: .86rem; }
+  .np-chip.topic { color: #ffa8c0; background: rgba(251, 114, 153, .14); }
+  .np-page-row { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left; background: transparent; padding: .3rem .35rem; border-radius: .4rem; color: var(--text); }
+  .np-page-row:hover { background: #23262b; }
+  .np-page-row.on { background: rgba(251, 114, 153, .14); color: #fff; }
+  .np-page-idx { flex: none; color: var(--muted); font-size: .86rem; min-width: 2.4rem; }
+  .np-page-row.on .np-page-idx { color: var(--accent); }
+  .np-page-part { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np-page-dur { flex: none; color: var(--muted); font-size: .86rem; }
+  .np-cmt { display: flex; gap: .5rem; padding: .38rem .1rem; border-top: 1px solid #26292e; }
+  .np-cmt:first-child { border-top: 0; }
+  .np-face { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; object-fit: cover; background: #2a2d31; }
+  .np-cmain { flex: 1; min-width: 0; }
+  .np-cname { color: #f08aa8; font-size: .88rem; }
+  .np-cloc { color: #767b82; font-size: .78rem; margin-left: .3rem; }
+  .np-cmsg { word-break: break-word; margin: .05rem 0 .1rem; }
+  .np-cfoot { display: flex; align-items: center; gap: .6rem; color: #7c8188; font-size: .8rem; }
+  .np-cfoot button { background: transparent; color: #8fb7ef; padding: 0; font-size: .8rem; }
+  .np-cfoot button:hover { background: transparent; text-decoration: underline; }
+  .np-nested { margin: .25rem 0 0; padding: .15rem .45rem; background: #212429; border-radius: .4rem; display: flex; flex-direction: column; gap: .18rem; }
+  .np-nested .np-cmsg { font-size: .9rem; }
+  .np-nested .np-cname { font-size: .82rem; }
+  .np-more { align-self: flex-start; background: transparent; color: #8fb7ef; padding: .1rem 0; font-size: .82rem; }
+  .np-more:hover { background: transparent; text-decoration: underline; }
+  .np-loading { color: var(--muted); padding: .5rem 0; font-size: .9rem; }
+  .np-loadmore { display: block; width: 100%; margin: .4rem 0 .2rem; padding: .3rem; background: var(--chip); color: #cfd1d4; font-size: .88rem; }
+  body.np-on main { padding-bottom: 2.6rem; }
+  .prange { display: flex; align-items: center; gap: .45rem; color: #cfd1d4; font-size: .86rem; }
+  .prange > span:first-child { flex: none; width: 4.6rem; color: var(--muted); }
+  .prange input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); margin: 0; }
+  .prange .pval { flex: none; width: 2.6rem; text-align: right; color: #b9bdc3; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -216,6 +281,24 @@
       <label class="pcheck"><input type="checkbox" id="autoScale"> 窗口自动缩放（跟随 PotPlayer 主窗口）</label>
       <div class="phint" id="autoScaleHint">开启后，移动 PotPlayer 主窗口或改变其大小时，列表窗口按比例跟随并保持在显示器工作区内。</div>
     </div>
+    <div class="pgroup">
+      <div class="plabel">视频 · 播放完后</div>
+      <div class="pseg" id="segOnEnded">
+        <button type="button" data-ended="pause">暂停</button>
+        <button type="button" data-ended="next">自动播放下一P</button>
+      </div>
+      <div class="phint" id="onEndedHint">「自动播放下一P」：播完当前 P 后接下一 P；没有下一 P 时接当前列表的下一个视频。进度按「弹幕请求时刻 + 视频时长」估算（需启用弹幕；暂停或拖动进度可能失准）。</div>
+    </div>
+    <div class="pgroup">
+      <div class="plabel">弹幕</div>
+      <label class="pcheck"><input type="checkbox" id="dmEnable"> 启用弹幕</label>
+      <div class="prange"><span>字号</span><input type="range" id="dmFontSize" min="12" max="60" step="1"><span class="pval" id="dmFontSizeVal"></span></div>
+      <div class="prange"><span>不透明度</span><input type="range" id="dmOpacity" min="0" max="100" step="5"><span class="pval" id="dmOpacityVal"></span></div>
+      <div class="prange"><span>显示区域</span><input type="range" id="dmArea" min="25" max="100" step="5"><span class="pval" id="dmAreaVal"></span></div>
+      <div class="prange"><span>停留时间</span><input type="range" id="dmStay" min="3" max="20" step="1"><span class="pval" id="dmStayVal"></span></div>
+      <div class="prange"><span>同屏密度</span><input type="range" id="dmDensity" min="20" max="100" step="5"><span class="pval" id="dmDensityVal"></span></div>
+      <div class="phint" id="dmHint">字号 / 不透明度 / 显示区域（占屏幕高度）/ 停留时间写入 PotPlayer 的 Bilibili_Config.json，下一次播放生效；同屏密度由本地弹幕服务按行数比例实时控制（越小同屏弹幕越少）。</div>
+    </div>
     <div class="pfoot">
       <button type="button" id="resetPrefs">恢复默认</button>
       <button type="button" id="closePanel">完成</button>
@@ -244,6 +327,27 @@
 
 <main id="list"></main>
 <div id="toast"></div>
+
+<!-- playing-now drawer: exactly one instance, fixed at the bottom of the panel -->
+<section id="np" aria-label="播放中的视频">
+  <button type="button" id="npHandle" class="np-handle" title="展开 / 收起播放中的视频" aria-label="展开或收起播放中视频"><span class="np-grip"></span></button>
+  <div class="np-body">
+    <div class="np-head">
+      <div class="np-title" id="npTitle"></div>
+      <div class="np-meta" id="npMeta"></div>
+    </div>
+    <div class="np-tabs" id="npTabs">
+      <button type="button" data-nptab="info" class="on">简介</button>
+      <button type="button" data-nptab="pages" id="npTabPages">分P</button>
+      <button type="button" data-nptab="comments" id="npTabComments">评论</button>
+      <span class="np-sort" id="npSort" hidden>
+        <button type="button" data-npsort="hot" class="on">最热</button>
+        <button type="button" data-npsort="new">最新</button>
+      </span>
+    </div>
+    <div class="np-pane" id="npPane"></div>
+  </div>
+</section>
 
 <div id="login" hidden>
   <div class="loginCard">
@@ -304,6 +408,28 @@
   var DEFAULTS = { cols: 1, minDur: "", maxDur: "", hideVertical: false, autoScale: false };
   var prefs = loadPrefs();
   var windowApi = { available: false };
+  var segOnEnded = document.getElementById("segOnEnded");
+  var onEndedHint = document.getElementById("onEndedHint");
+  var dmEnable = document.getElementById("dmEnable");
+  var dmFontSize = document.getElementById("dmFontSize");
+  var dmOpacity = document.getElementById("dmOpacity");
+  var dmArea = document.getElementById("dmArea");
+  var dmStay = document.getElementById("dmStay");
+  var dmDensity = document.getElementById("dmDensity");
+  var dmFontSizeVal = document.getElementById("dmFontSizeVal");
+  var dmOpacityVal = document.getElementById("dmOpacityVal");
+  var dmAreaVal = document.getElementById("dmAreaVal");
+  var dmStayVal = document.getElementById("dmStayVal");
+  var dmDensityVal = document.getElementById("dmDensityVal");
+  var dmHint = document.getElementById("dmHint");
+
+  var VIDEO_BASE = "https://www.bilibili.com/video/";
+  var ICON_REV = "20270102-2";
+  var settingsApi = { available: false };
+  var settings = {
+    video: { onEnded: "pause" },
+    danmaku: { enable: true, fontSize: 30, opacity: 0.8, displayArea: 0.8, stayTime: 15, density: 1 }
+  };
 
   var session = { state: "unknown" };
   var viewCache = {};
@@ -364,7 +490,7 @@
   }
 
   // ----- small helpers ----------------------------------------------------
-  function setIcon(el, name) { el.style.setProperty("--icon", "url(/icons/" + name + ".svg)"); }
+  function setIcon(el, name) { el.style.setProperty("--icon", "url(/icons/" + name + ".svg?r=" + ICON_REV + ")"); }
   function makeIcon(name) { var i = document.createElement("i"); i.className = "icon"; setIcon(i, name); return i; }
   function initChrome() {
     Array.prototype.forEach.call(tabsEl.querySelectorAll(".tab[data-kind]"), function (b) {
@@ -374,6 +500,7 @@
     refreshBtn.appendChild(makeIcon("refresh"));
     settingsBtn.insertBefore(makeIcon("settings"), settingsBtn.firstChild);
     setIcon(avatarIcon, "user");
+    setIcon(pullIcon, "refresh");
     document.getElementById("authorBack").appendChild(makeIcon("back"));
   }
   function toast(text, ms) {
@@ -765,10 +892,29 @@
   }
   function showSkeleton() {
     if (hasSkeleton()) return;
-    var count = prefs.cols === 2 ? 8 : Math.max(8, Math.min(16, Math.ceil(window.innerHeight / 72)));
+    // Measure one card in place, then fill the visible list area exactly:
+    // the count follows the real card height (rem-scaled), the column layout
+    // and the height left under the sticky header, so tall/short windows and
+    // both column modes are covered without a fixed count.
+    var probe = skelCard();
+    listEl.appendChild(probe);
+    var cs = getComputedStyle(listEl);
+    var grid = listEl.classList.contains("grid2");
+    var gap = grid ? (parseFloat(cs.rowGap) || 0) : 0;
+    var cardH = probe.getBoundingClientRect().height || 72;
+    var top = listEl.getBoundingClientRect().top;
+    var avail = Math.max(cardH, window.innerHeight - top);
+    var cols = grid ? 2 : 1;
+    var rows = Math.max(1, Math.ceil((avail + gap) / (cardH + gap)));
+    var count = Math.min(120, Math.max(cols * 3, rows * cols));
     var frag = document.createDocumentFragment();
-    for (var i = 0; i < count; i++) frag.appendChild(skelCard());
+    for (var i = 1; i < count; i++) frag.appendChild(skelCard());
     listEl.appendChild(frag);
+  }
+  function refreshSkeleton() {
+    if (!hasSkeleton()) return;
+    clearSkeleton();
+    showSkeleton();
   }
   function skeletonWanted(v) {
     if (!v || v.note) return false;
@@ -1040,7 +1186,7 @@
       tries += 1;
       fetchJson("/api/play-status").then(function (data) {
         if (token !== play.token) return;
-        if (data && data.playing) { settlePlay("playing", "PotPlayer 已开始播放", 1800); return; }
+        if (data && data.playing) { settlePlay("playing", "PotPlayer 已开始播放", 1800); startPlayWatch(); return; }
         next();
       }).catch(next);
     }
@@ -1075,6 +1221,7 @@
         setPlayState("handed");
         toast("已交给 PotPlayer，等待开始播放…", 0);
         refreshSession();
+        npOpen(item.bvid, pageOfUrl(item.url));
         var dm = data.danmaku;
         if (dm === "started" || dm === "running" || dm === "external") waitForPlayback(token);
         else setTimeout(function () { if (token === play.token) settlePlay("", "已交给 PotPlayer 播放", 2200); }, 1500);
@@ -1093,6 +1240,441 @@
     });
   }
 
+
+  // ----- playing-now drawer (bottom panel, singleton) -------------------------
+  // One #np element lives in the markup; this object only ever re-renders it.
+  var np = {
+    el: null, handle: null, title: null, meta: null, tabs: null, pane: null, sortBox: null,
+    state: "closed", tab: "info", lastTab: "", bvid: "", page: 1, openedAt: 0,
+    video: null, videoError: "", videoLoading: false,
+    comments: null, replies: {}, token: 0
+  };
+
+  function npEl(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null && text !== "") n.textContent = text;
+    return n;
+  }
+  function npInit() {
+    np.el = document.getElementById("np");
+    np.handle = document.getElementById("npHandle");
+    np.title = document.getElementById("npTitle");
+    np.meta = document.getElementById("npMeta");
+    np.tabs = document.getElementById("npTabs");
+    np.pane = document.getElementById("npPane");
+    np.sortBox = document.getElementById("npSort");
+    if (!np.el) return;
+    np.handle.addEventListener("click", function () { npToggle(); });
+    np.tabs.addEventListener("click", function (ev) {
+      var tabBtn = ev.target.closest("button[data-nptab]");
+      if (tabBtn) { npSetTab(tabBtn.getAttribute("data-nptab")); return; }
+      var sortBtn = ev.target.closest("button[data-npsort]");
+      if (sortBtn) npSetSort(sortBtn.getAttribute("data-npsort"));
+    });
+  }
+  function npSetState(state) {
+    if (!np.el) return;
+    np.state = state;
+    np.el.classList.toggle("peek", state === "peek");
+    np.el.classList.toggle("collapsed", state === "collapsed");
+    if (state === "peek") np.openedAt = Date.now();
+    document.body.classList.toggle("np-on", state !== "closed");
+  }
+  function npCollapse() {
+    if (np.state === "peek") npSetState("collapsed");
+  }
+  function npToggle() {
+    if (!np.bvid) return;
+    if (np.state === "peek") npSetState("collapsed");
+    else { npSetState("peek"); npRender(); }
+  }
+  function pageOfUrl(url) {
+    var m = /[?&]p=(\d+)/.exec(String(url || ""));
+    return m ? Math.max(1, parseInt(m[1], 10)) : 1;
+  }
+  function npOpen(bvid, page) {
+    if (!np.el || !bvid) return;
+    page = Math.max(1, page || 1);
+    var changed = np.bvid !== bvid;
+    np.bvid = bvid;
+    np.page = page;
+    if (changed) {
+      np.video = null; np.videoError = ""; np.videoLoading = false;
+      np.comments = null; np.replies = {}; np.tab = "info"; np.lastTab = "";
+      npLoadVideo();
+    }
+    npSetState("peek");
+    npRender();
+  }
+  function npLoadVideo() {
+    var bvid = np.bvid;
+    var token = ++np.token;
+    np.videoLoading = true;
+    np.videoError = "";
+    npRender();
+    fetchJson("/api/video?bvid=" + encodeURIComponent(bvid)).then(function (data) {
+      if (token !== np.token || bvid !== np.bvid) return;
+      np.videoLoading = false;
+      if (data && data.ok && data.video) np.video = data.video;
+      else np.videoError = (data && (data.detail || data.state)) || "加载失败";
+      npRender();
+    }).catch(function () {
+      if (token !== np.token || bvid !== np.bvid) return;
+      np.videoLoading = false;
+      np.videoError = "本地服务无响应";
+      npRender();
+    });
+  }
+  function npMetaText(v) {
+    var bits = [];
+    if (v.owner && v.owner.name) bits.push(v.owner.name);
+    if (v.stat) {
+      if (v.stat.view !== null && v.stat.view !== undefined) bits.push(fmtCount(v.stat.view) + "播放");
+      if (v.stat.danmaku !== null && v.stat.danmaku !== undefined) bits.push(fmtCount(v.stat.danmaku) + "弹幕");
+      if (v.stat.reply !== null && v.stat.reply !== undefined) bits.push(fmtCount(v.stat.reply) + "评论");
+    }
+    if (v.tname) bits.push(v.tname);
+    if (v.pubdate) bits.push(fmtWhen(v.pubdate));
+    return bits.join(" · ");
+  }
+  function npRender() {
+    if (!np.el) return;
+    var v = np.video;
+    np.title.textContent = v ? v.title : (np.videoError ? "无法加载视频信息" : "正在加载视频信息…");
+    np.meta.textContent = v ? npMetaText(v) : "";
+    var pages = (v && v.pages) ? v.pages.length : 0;
+    var total = (v && v.stat && v.stat.reply) ? v.stat.reply : 0;
+    Array.prototype.forEach.call(np.tabs.querySelectorAll("button[data-nptab]"), function (b) {
+      var tab = b.getAttribute("data-nptab");
+      b.classList.toggle("on", tab === np.tab);
+      if (tab === "pages") b.textContent = pages > 1 ? ("分P " + pages) : "分P";
+      if (tab === "comments") b.textContent = total ? ("评论 " + fmtCount(total)) : "评论";
+    });
+    np.sortBox.hidden = np.tab !== "comments";
+    Array.prototype.forEach.call(np.sortBox.querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-npsort") === (np.comments ? np.comments.sort : "hot"));
+    });
+    npRenderPane();
+  }
+  function npRenderPane() {
+    var pane = np.pane;
+    var keep = (np.lastTab === np.tab) ? pane.scrollTop : 0;
+    pane.textContent = "";
+    if (!np.video) {
+      if (np.videoError) {
+        pane.appendChild(npEl("div", "np-empty", "视频信息加载失败：" + np.videoError));
+        var retry = npEl("button", "np-loadmore", "重试");
+        retry.addEventListener("click", function () { npLoadVideo(); });
+        pane.appendChild(retry);
+      } else {
+        pane.appendChild(npEl("div", "np-loading", "正在加载视频信息…"));
+      }
+    } else if (np.tab === "pages") {
+      npRenderPages(pane);
+    } else if (np.tab === "comments") {
+      npRenderComments(pane);
+    } else {
+      npRenderInfo(pane);
+    }
+    np.lastTab = np.tab;
+    pane.scrollTop = keep;
+  }
+  function npRenderInfo(pane) {
+    var v = np.video;
+    var desc = (v.desc || "").trim();
+    if (desc) pane.appendChild(npEl("div", "np-desc", desc));
+    else pane.appendChild(npEl("div", "np-empty", "这个视频没有简介。"));
+    if (v.topics && v.topics.length) {
+      pane.appendChild(npEl("div", "np-label", "话题"));
+      var row = npEl("div", "np-chips");
+      v.topics.forEach(function (t) { row.appendChild(npEl("span", "np-chip topic", "#" + t + "#")); });
+      pane.appendChild(row);
+    }
+    if (v.tags && v.tags.length) {
+      pane.appendChild(npEl("div", "np-label", (v.topics && v.topics.length) ? "标签" : "话题与标签"));
+      var row2 = npEl("div", "np-chips");
+      v.tags.forEach(function (t) { row2.appendChild(npEl("span", "np-chip", t.name)); });
+      pane.appendChild(row2);
+    }
+  }
+  function npRenderPages(pane) {
+    var pages = np.video.pages || [];
+    pages.forEach(function (pg) {
+      var row = npEl("button", "np-page-row" + (pg.page === np.page ? " on" : ""));
+      row.setAttribute("data-page", String(pg.page));
+      row.appendChild(npEl("span", "np-page-idx", "P" + pg.page + (pg.page === np.page ? " ▶" : "")));
+      row.appendChild(npEl("span", "np-page-part", pg.part || ("第 " + pg.page + " P")));
+      row.appendChild(npEl("span", "np-page-dur", fmtDur(pg.duration)));
+      row.addEventListener("click", function () { npPlayPage(pg.page); });
+      pane.appendChild(row);
+    });
+    if (!pages.length) pane.appendChild(npEl("div", "np-empty", "没有分P信息。"));
+  }
+  function npPlayPage(page) {
+    if (!np.bvid) return;
+    playItem({ bvid: np.bvid, url: VIDEO_BASE + np.bvid + (page > 1 ? ("?p=" + page) : "") });
+  }
+  function npSetTab(tab) {
+    if (np.tab === tab) return;
+    np.tab = tab;
+    if (tab === "comments") npEnsureComments();
+    npRender();
+  }
+  function npSetSort(sort) {
+    if (np.comments && np.comments.sort === sort) return;
+    np.comments = { sort: sort, items: [], next: null, loaded: false, loading: false, error: "", total: 0 };
+    npEnsureComments();
+    npRender();
+  }
+  function npEnsureComments() {
+    if (!np.comments) np.comments = { sort: "hot", items: [], next: null, loaded: false, loading: false, error: "", total: 0 };
+    if (np.comments.loaded || np.comments.loading) return;
+    npFetchComments(false);
+  }
+  function npFetchComments(append) {
+    var c = np.comments;
+    if (!c || c.loading) return;
+    if (append && !c.next) return;
+    var bvid = np.bvid;
+    c.loading = true; c.error = "";
+    if (append) npRender();
+    var url = "/api/comments?bvid=" + encodeURIComponent(bvid) + "&sort=" + c.sort + (append ? ("&cursor=" + encodeURIComponent(c.next)) : "");
+    fetchJson(url).then(function (data) {
+      if (bvid !== np.bvid || np.comments !== c) return;
+      c.loading = false;
+      if (!data || !data.ok) { c.error = (data && (data.detail || data.state)) || "加载失败"; c.loaded = true; npRender(); return; }
+      c.items = append ? c.items.concat(data.items || []) : (data.items || []);
+      c.next = data.next || null;
+      c.total = data.total || c.total;
+      c.loaded = true;
+      npRender();
+    }).catch(function () {
+      if (bvid !== np.bvid || np.comments !== c) return;
+      c.loading = false; c.error = "本地服务无响应"; c.loaded = true; npRender();
+    });
+  }
+  function npRenderComments(pane) {
+    var c = np.comments;
+    if (!c || (!c.loaded && c.loading)) { pane.appendChild(npEl("div", "np-loading", "正在加载评论…")); return; }
+    if (c.error && !c.items.length) {
+      pane.appendChild(npEl("div", "np-empty", "评论加载失败：" + c.error));
+      var retry = npEl("button", "np-loadmore", "重试");
+      retry.addEventListener("click", function () { c.loaded = false; npFetchComments(false); });
+      pane.appendChild(retry);
+      return;
+    }
+    if (!c.items.length) { pane.appendChild(npEl("div", "np-empty", "还没有评论。")); return; }
+    c.items.forEach(function (item) { pane.appendChild(npCommentNode(item, false)); });
+    if (c.loading) pane.appendChild(npEl("div", "np-loading", "正在加载更多评论…"));
+    else if (c.next) {
+      var more = npEl("button", "np-loadmore", "加载更多评论");
+      more.addEventListener("click", function () { npFetchComments(true); });
+      pane.appendChild(more);
+    } else {
+      pane.appendChild(npEl("div", "np-empty", "已加载全部 " + fmtCount(c.total || c.items.length) + " 条评论"));
+    }
+  }
+  function npCommentNode(item, nested) {
+    var wrap = npEl("div", "np-cmt");
+    wrap.setAttribute("data-rpid", item.rpid);
+    var img = document.createElement("img");
+    img.className = "np-face"; img.alt = ""; img.loading = "lazy";
+    if (item.face) img.src = item.face;
+    wrap.appendChild(img);
+    var main = npEl("div", "np-cmain");
+    var name = npEl("div", "np-cname", item.uname || "匿名");
+    if (item.location) name.appendChild(npEl("span", "np-cloc", item.location));
+    main.appendChild(name);
+    main.appendChild(npEl("div", "np-cmsg", item.message || ""));
+    var foot = npEl("div", "np-cfoot");
+    foot.appendChild(npEl("span", "", fmtWhen(item.ctime)));
+    foot.appendChild(npEl("span", "", "赞 " + fmtCount(item.like || 0)));
+    main.appendChild(foot);
+    wrap.appendChild(main);
+    if (!nested && item.rcount > 0) {
+      var box = npEl("div", "np-nested");
+      var state = np.replies[item.rpid];
+      var list = (state && state.open) ? state.items : (item.replies || []);
+      list.forEach(function (sub) { box.appendChild(npCommentNode(sub, true)); });
+      if (state && state.err) box.appendChild(npEl("div", "np-empty", "回复加载失败：" + state.err));
+      var btn = npEl("button", "np-more");
+      if (state && state.open) {
+        if (state.loading) btn.textContent = "正在加载回复…";
+        else if (state.next) { btn.textContent = "加载更多回复"; btn.addEventListener("click", function () { npLoadReplies(item.rpid, true); }); }
+        else btn.textContent = "已显示全部 " + state.total + " 条回复";
+      } else {
+        btn.textContent = "共 " + item.rcount + " 条回复，点击查看";
+        btn.addEventListener("click", function () { npLoadReplies(item.rpid, false); });
+      }
+      box.appendChild(btn);
+      main.appendChild(box);
+    }
+    return wrap;
+  }
+  function npLoadReplies(rpid, more) {
+    var item = null;
+    if (np.comments) np.comments.items.forEach(function (x) { if (x.rpid === rpid) item = x; });
+    if (!item) return;
+    var state = np.replies[rpid] || (np.replies[rpid] = { items: [], next: null, total: item.rcount, loading: false, open: false, err: "" });
+    if (state.loading) return;
+    if (more && !state.next) return;
+    var cursor = more ? state.next : "1";
+    var bvid = np.bvid;
+    state.loading = true; state.err = "";
+    npRender();
+    fetchJson("/api/replies?bvid=" + encodeURIComponent(bvid) + "&root=" + encodeURIComponent(rpid) + "&cursor=" + encodeURIComponent(cursor)).then(function (data) {
+      if (bvid !== np.bvid) return;
+      state.loading = false;
+      if (!data || !data.ok) { state.err = (data && (data.detail || data.state)) || "加载失败"; state.open = true; npRender(); return; }
+      state.items = more ? state.items.concat(data.items || []) : (data.items || []);
+      state.next = data.next || null;
+      state.total = data.total || state.items.length;
+      state.open = true;
+      npRender();
+    }).catch(function () {
+      if (bvid !== np.bvid) return;
+      state.loading = false; state.err = "本地服务无响应"; state.open = true; npRender();
+    });
+  }
+
+  // ----- playback watch: end-of-video handling (auto next page / pause) ---------
+  var watch = { timer: 0, endedKey: "", last: null };
+
+  function startPlayWatch() {
+    if (watch.timer) return;
+    watch.timer = setInterval(pollPlayStatus, 3500);
+  }
+  function pollPlayStatus() {
+    fetchJson("/api/play-status").then(function (data) {
+      if (!data || !data.ok) return;
+      watch.last = data;
+      if (data.playing && data.bvid) {
+        if (data.bvid === play.bvid && play.state !== "playing" && !play.busy) setPlayState("playing");
+        if (data.bvid !== np.bvid) npOpen(data.bvid, data.page || 1);
+      }
+      if (data.ended && data.bvid) onPlaybackEnded(data);
+    }).catch(function () {});
+  }
+  function onPlaybackEnded(data) {
+    var key = String(data.started_at) + "|" + data.bvid + "|" + (data.page || 1);
+    if (watch.endedKey === key) return;
+    watch.endedKey = key;
+    if (settings.video.onEnded !== "next") return;
+    var next = nextPlaybackTarget(data);
+    if (!next) { toast("已是最后一个，播放结束", 2000); return; }
+    if (next.page) toast("自动播放下一P：P" + next.page, 1600);
+    else toast("自动播放下一个视频", 1600);
+    playItem(next.item);
+  }
+  function nextPlaybackTarget(data) {
+    var bvid = data.bvid;
+    var page = data.page || 1;
+    var total = data.page_count || ((np.video && np.video.bvid === bvid && np.video.pages) ? np.video.pages.length : 0);
+    if (total && page < total) {
+      var p = page + 1;
+      return { page: p, item: { bvid: bvid, url: VIDEO_BASE + bvid + "?p=" + p } };
+    }
+    var v = current;
+    if (v && v.items && v.items.length) {
+      for (var i = 0; i < v.items.length - 1; i++) {
+        if (v.items[i].bvid === bvid) return { item: v.items[i + 1] };
+      }
+    }
+    return null;
+  }
+  function resumePlayingPanel() {
+    fetchJson("/api/play-status").then(function (data) {
+      if (!data || !data.ok) return;
+      watch.last = data;
+      if (data.playing && data.bvid) {
+        play.bvid = data.bvid;
+        npOpen(data.bvid, data.page || 1);
+        startPlayWatch();
+      }
+    }).catch(function () {});
+  }
+
+  // ----- page settings (video autoplay / danmaku style), stored by the service --
+  function loadSettings() {
+    return fetchJson("/api/settings").then(function (data) {
+      if (!data || !data.ok) return;
+      settingsApi.available = !!data.available;
+      if (settingsApi.available) {
+        if (data.video) settings.video = { onEnded: data.video.onEnded === "next" ? "next" : "pause" };
+        if (data.danmaku) settings.danmaku = data.danmaku;
+      }
+      applySettingsToUi();
+    }).catch(function () { applySettingsToUi(); });
+  }
+  function applySettingsToUi() {
+    var d = settings.danmaku || {};
+    Array.prototype.forEach.call(segOnEnded.querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-ended") === settings.video.onEnded);
+      b.disabled = !settingsApi.available;
+    });
+    onEndedHint.hidden = !settingsApi.available;
+    dmEnable.disabled = !settingsApi.available;
+    dmEnable.checked = !!d.enable;
+    function range(input, valEl, value, text) {
+      input.value = String(value);
+      input.disabled = !settingsApi.available;
+      valEl.textContent = text;
+    }
+    var fs = Math.round(Number(d.fontSize) || 30);
+    var op = Math.round((Number(d.opacity) || 0) * 100);
+    var ar = Math.round((Number(d.displayArea) || 0.8) * 100);
+    var st = Math.round(Number(d.stayTime) || 15);
+    var de = Math.round((Number(d.density) || 1) * 100);
+    range(dmFontSize, dmFontSizeVal, fs, fs + "px");
+    range(dmOpacity, dmOpacityVal, op, op + "%");
+    range(dmArea, dmAreaVal, ar, ar + "%");
+    range(dmStay, dmStayVal, st, st + "s");
+    range(dmDensity, dmDensityVal, de, de + "%");
+    dmHint.textContent = settingsApi.available
+      ? "字号 / 不透明度 / 显示区域（占屏幕高度）/ 停留时间写入 PotPlayer 的 Bilibili_Config.json，下一次播放生效；同屏密度由本地弹幕服务按行数比例控制，越小同屏弹幕越少。"
+      : "当前本地服务不提供这些设置（服务未更新或未找到 Bilibili_Config.json）。";
+  }
+  var settingsTimer = 0, settingsPending = null;
+  function mergeSettings(current, partial) {
+    var out = {};
+    Object.keys(current || {}).forEach(function (k) { out[k] = current[k]; });
+    Object.keys(partial || {}).forEach(function (k) {
+      var a = out[k], b = partial[k];
+      if (a && b && typeof a === "object" && typeof b === "object") {
+        var m = {};
+        Object.keys(a).forEach(function (x) { m[x] = a[x]; });
+        Object.keys(b).forEach(function (x) { m[x] = b[x]; });
+        out[k] = m;
+      } else out[k] = b;
+    });
+    return out;
+  }
+  function queueSettings(partial) {
+    if (!settingsApi.available) return;
+    settingsPending = mergeSettings(settingsPending, partial);
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(flushSettings, 260);
+  }
+  function flushSettings() {
+    settingsTimer = 0;
+    var payload = settingsPending;
+    settingsPending = null;
+    if (!payload) return;
+    fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data && data.ok) {
+          if (data.video) settings.video = { onEnded: data.video.onEnded === "next" ? "next" : "pause" };
+          if (data.danmaku) settings.danmaku = data.danmaku;
+          applySettingsToUi();
+        } else {
+          toast("设置未能保存：" + ((data && data.state) || "error"), 2200);
+          loadSettings();
+        }
+      })
+      .catch(function () { toast("本地服务无响应", 2200); });
+  }
   // ----- session, avatar card, logout ----------------------------------------
   function makeTag(text, cls) {
     var s = document.createElement("span");
@@ -1356,12 +1938,50 @@
     if (v) openAuthorSets(v.mid, v.authorName);
   });
 
+  segOnEnded.addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-ended]");
+    if (!b || b.disabled) return;
+    var value = b.getAttribute("data-ended") === "next" ? "next" : "pause";
+    if (settings.video.onEnded === value) return;
+    settings.video.onEnded = value;
+    applySettingsToUi();
+    queueSettings({ video: { onEnded: value } });
+    toast(value === "next" ? "播放完后：自动播放下一P" : "播放完后：暂停", 1200);
+  });
+  dmEnable.addEventListener("change", function () {
+    if (!settingsApi.available) return;
+    settings.danmaku.enable = !!dmEnable.checked;
+    queueSettings({ danmaku: { enable: settings.danmaku.enable } });
+    toast(dmEnable.checked ? "已启用弹幕（下次播放生效）" : "已关闭弹幕（下次播放生效）", 1400);
+  });
+  function bindDanmakuRange(input, valEl, fmt, toPayload, field) {
+    input.addEventListener("input", function () { valEl.textContent = fmt(input.value); });
+    input.addEventListener("change", function () {
+      var value = toPayload(input.value);
+      valEl.textContent = fmt(input.value);
+      settings.danmaku[field] = value;
+      var d = {};
+      d[field] = value;
+      queueSettings({ danmaku: d });
+    });
+  }
+  bindDanmakuRange(dmFontSize, dmFontSizeVal, function (v) { return Math.round(Number(v)) + "px"; }, function (v) { return Math.round(Number(v)); }, "fontSize");
+  bindDanmakuRange(dmOpacity, dmOpacityVal, function (v) { return Math.round(Number(v)) + "%"; }, function (v) { return Math.round(Number(v)) / 100; }, "opacity");
+  bindDanmakuRange(dmArea, dmAreaVal, function (v) { return Math.round(Number(v)) + "%"; }, function (v) { return Math.round(Number(v)) / 100; }, "displayArea");
+  bindDanmakuRange(dmStay, dmStayVal, function (v) { return Math.round(Number(v)) + "s"; }, function (v) { return Math.round(Number(v)); }, "stayTime");
+  bindDanmakuRange(dmDensity, dmDensityVal, function (v) { return Math.round(Number(v)) + "%"; }, function (v) { return Math.round(Number(v)) / 100; }, "density");
+
   var resizeTimer = null;
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () { ensureFilled(current); }, 200);
+    resizeTimer = setTimeout(function () {
+      refreshSkeleton();
+      ensureFilled(current);
+    }, 200);
   });
   window.addEventListener("scroll", function () {
+    // scrolling the video list tucks the playing panel away (not right after it opened)
+    if (np.state === "peek" && Date.now() - np.openedAt > 300) npCollapse();
     if (!current) return;
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320) load(current, false);
   }, { passive: true });
@@ -1383,9 +2003,12 @@
 
   initChrome();
   applyPrefs();
+  npInit();
   refreshSession();
   refreshWindowState();
+  loadSettings();
   switchTo(getView("home", { tab: "home" }));
+  resumePlayingPanel();
   setInterval(function () { fetch("/api/ping").catch(function () {}); }, 30000);
 })();
 </script>

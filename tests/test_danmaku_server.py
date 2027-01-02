@@ -121,5 +121,36 @@ class ServerTests(unittest.TestCase):
             OPENER.open("http://127.0.0.1:%d/health" % port, timeout=0.5)
 
 
+    def test_density_preference_scales_danmaku_rows(self):
+        prefs = Path(self.tmp.name) / "state" / "browse-prefs.json"
+        prefs.parent.mkdir(parents=True)
+        xml = "<i>" + "".join('<d p="1.0,1,25,16777215,0,0,0,%d">弹幕%d</d>' % (i, i) for i in range(40)) + "</i>"
+        service = DanmakuService(fetch=lambda url: xml.encode("utf-8"))
+        server = make_server(0, service=service, idle_timeout=5, max_lifetime=30, prefs_path=prefs)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        try:
+            query = "font_size=30&alpha=0.8&display_area=0.8&duration_marquee=15&duration_still=15&cid=12345"
+            url = "http://127.0.0.1:%d/subtitle?%s" % (port, query)
+            status, _headers, body = get(url)
+            self.assertEqual(status, 200)
+            full = [line for line in body.decode("utf-8").splitlines() if line.startswith("Dialogue:")]
+            prefs.write_text(json.dumps({"density": 0.3}), encoding="utf-8")
+            status, _headers, body = get(url)
+            self.assertEqual(status, 200)
+            low = [line for line in body.decode("utf-8").splitlines() if line.startswith("Dialogue:")]
+            self.assertGreater(len(full), len(low))
+            self.assertGreater(len(low), 0)
+            # broken preference falls back to the default density
+            prefs.write_text("not json", encoding="utf-8")
+            status, _headers, body = get(url)
+            again = [line for line in body.decode("utf-8").splitlines() if line.startswith("Dialogue:")]
+            self.assertEqual(len(again), len(full))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(3)
+
 if __name__ == "__main__":
     unittest.main()

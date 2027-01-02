@@ -51,6 +51,9 @@ _TAG = re.compile(r"<[^>]+>")
 _BVID = re.compile(r"^BV[0-9A-Za-z]{10}$")
 _VIDEO_PREFIX = "https://www.bilibili.com/video/"
 _MEDIA_HOSTS = ("hdslb.com", "bilibili.com", "bilivideo.com", "bilivideo.cn", "biliimg.com")
+ENDED_SLACK = 1.5
+VIDEO_CACHE_SIZE = 24
+_TOPIC = re.compile(r"#([^#\s][^#]{0,39})#")
 # Permutation table used to derive the daily WBI signature key from nav's wbi_img.
 _WBI_MIXIN_TAB = (
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
@@ -217,17 +220,77 @@ def _is_vertical(dimension):
     return height > width
 
 
+def _video_ref(url):
+    """Return (bvid, page) for a canonical Bilibili video URL."""
+    parts = urlsplit(url)
+    bvid = parts.path.rsplit("/", 1)[-1]
+    if not _BVID.match(bvid):
+        raise BrowseError("Unsupported url")
+    page = 1
+    try:
+        values = parse_qs(parts.query).get("p") if parts.query else None
+    except ValueError:
+        values = None
+    if values and values[0].isdigit():
+        page = max(1, int(values[0]))
+    return bvid, page
+
+
+def _topics_from(dynamic):
+    """Hashtags (#话题#) that Bilibili shows as the video's related topics."""
+    if not isinstance(dynamic, str) or "#" not in dynamic:
+        return []
+    out = []
+    for match in _TOPIC.finditer(dynamic):
+        name = match.group(1).strip()
+        if name and name not in out and len(out) < 12:
+            out.append(name)
+    return out
+
+
+def _reply_view(row, *, previews=2):
+    """Normalise one comment (and a few nested replies) for the playing panel."""
+    if not isinstance(row, dict):
+        return None
+    member = row.get("member") if isinstance(row.get("member"), dict) else {}
+    content = row.get("content") if isinstance(row.get("content"), dict) else {}
+    control = row.get("reply_control") if isinstance(row.get("reply_control"), dict) else {}
+    message = content.get("message")
+    message = _clean(message) if isinstance(message, str) else ""
+    nested = []
+    if previews:
+        for sub_row in (row.get("replies") or [])[:previews]:
+            view = _reply_view(sub_row, previews=0)
+            if view is not None:
+                nested.append(view)
+    return {
+        "rpid": str(row.get("rpid") or ""),
+        "uname": str(member.get("uname") or ""),
+        "mid": _mid(member.get("mid")),
+        "face": _cover(member.get("avatar")),
+        "message": message[:2000],
+        "like": _count(row.get("like")) or 0,
+        "ctime": _epoch(row.get("ctime")),
+        "rcount": _count(row.get("rcount")) or 0,
+        "replies": nested,
+        "location": str(control.get("location") or "")[:40],
+    }
+
+
 class BrowseService:
     """Normalises Bilibili web APIs for the local page and relays play requests."""
 
     def __init__(self, *, cookie, play=None, login=None, logout=None, login_qr=None, fetch=None,
-                 page_path=None, icon_dir=None, state_dir=None, clock=time.time, window=None):
+                 page_path=None, icon_dir=None, state_dir=None, clock=time.time, window=None,
+                 settings_get=None, settings_set=None):
         self.cookie = cookie if callable(cookie) else (lambda: str(cookie or ""))
         self.play = play
         self.login = login
         self.logout = logout
         self.login_qr = login_qr
         self.window = window
+        self.settings_get = settings_get
+        self.settings_set = settings_set
         self.fetch = fetch or _fetch_json
         self.page_path = Path(page_path) if page_path is not None else _PAGE
         self.icon_dir = Path(icon_dir) if icon_dir is not None else None
@@ -236,6 +299,8 @@ class BrowseService:
         self._play_lock = threading.Lock()
         self._ready_at = None
         self._ready_url = ""
+        self._play = None
+        self._videos = {}
         self._vcache = None
         self._wbi = None
 
@@ -717,12 +782,153 @@ class BrowseService:
         nxt = str(page + 1) if isinstance(total, int) and page * 30 < total else None
         return {"items": items, "next": nxt}
 
+    # ----- video metadata (playing panel) -----------------------------------
+    def video(self, bvid):
+        """Normalised view metadata: title, description, topics/tags, pages."""
+        return self._video_meta(bvid)
+
+    def _video_meta(self, bvid):
+        bvid = (bvid or "").strip() if isinstance(bvid, str) else ""
+        if not _BVID.match(bvid):
+            raise BrowseError("Invalid bvid")
+        cached = self._videos.get(bvid)
+        if cached is not None:
+            return cached
+        payload = self._call("/x/web-interface/view/detail?bvid=" + quote(bvid))
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        view = data.get("View") if isinstance(data.get("View"), dict) else None
+        tags = data.get("Tags") if isinstance(data.get("Tags"), list) else []
+        if payload.get("code") != 0 or not view:
+            view = self._data("/x/web-interface/view?bvid=" + quote(bvid))
+            tags = []
+        owner = view.get("owner") if isinstance(view.get("owner"), dict) else {}
+        stat = view.get("stat") if isinstance(view.get("stat"), dict) else {}
+        pages = []
+        for row in view.get("pages") or []:
+            if not isinstance(row, dict):
+                continue
+            pages.append({
+                "cid": str(row.get("cid") or ""),
+                "page": _count(row.get("page")) or (len(pages) + 1),
+                "part": _clean(row.get("part"))[:200],
+                "duration": _seconds(row.get("duration")),
+            })
+        meta = {
+            "bvid": bvid,
+            "aid": _count(view.get("aid")),
+            "cid": str(view.get("cid") or ""),
+            "title": _clean(view.get("title"))[:300],
+            "desc": _clean(view.get("desc"))[:4000],
+            "cover": _cover(view.get("pic")),
+            "duration": _seconds(view.get("duration")),
+            "pubdate": _epoch(view.get("pubdate")),
+            "tname": _clean(view.get("tname") or view.get("tname_v2") or "")[:40],
+            "owner": {
+                "name": _clean(owner.get("name"))[:80],
+                "mid": _mid(owner.get("mid")),
+                "face": _cover(owner.get("face")),
+            },
+            "stat": {
+                "view": _count(stat.get("view")),
+                "danmaku": _count(stat.get("danmaku")),
+                "reply": _count(stat.get("reply")),
+                "like": _count(stat.get("like")),
+                "favorite": _count(stat.get("favorite")),
+                "coin": _count(stat.get("coin")),
+                "share": _count(stat.get("share")),
+            },
+            "pages": pages,
+            "tags": [
+                {"id": _mid(tag.get("tag_id")), "name": _clean(tag.get("tag_name"))[:60]}
+                for tag in tags if isinstance(tag, dict) and tag.get("tag_name")
+            ][:30],
+            "topics": _topics_from(view.get("dynamic")),
+        }
+        self._videos[bvid] = meta
+        while len(self._videos) > VIDEO_CACHE_SIZE:
+            self._videos.pop(next(iter(self._videos)))
+        return meta
+
+    def comments(self, bvid, *, sort="hot", cursor=""):
+        """Comment page: sort=hot (最热) or new (最新); cursor is the API offset."""
+        if sort not in {"hot", "new"}:
+            raise BrowseError("Invalid sort")
+        meta = self._video_meta(bvid)
+        aid = meta.get("aid")
+        if not aid:
+            raise BrowseUnavailable("video has no aid")
+        cursor = cursor if isinstance(cursor, str) else ""
+        if cursor and (len(cursor) > 600 or not re.fullmatch(r"[A-Za-z0-9+/=_-]+", cursor)):
+            raise BrowseError("Invalid cursor")
+        mode = 3 if sort == "hot" else 2
+        path = "/x/v2/reply/main?type=1&oid=%d&mode=%d&next=0&ps=20" % (aid, mode)
+        if cursor:
+            path += "&pagination_str=" + quote(json.dumps({"offset": cursor}, separators=(",", ":")))
+        data = self._data(path)
+        rows = data.get("replies") if isinstance(data.get("replies"), list) else []
+        point = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
+        nested = point.get("pagination_reply") if isinstance(point.get("pagination_reply"), dict) else {}
+        next_offset = nested.get("next_offset") if isinstance(nested.get("next_offset"), str) else ""
+        has_more = bool(next_offset) and not point.get("is_end", False)
+        items = [view for view in (_reply_view(row) for row in rows) if view is not None]
+        return {
+            "sort": sort,
+            "total": _count(point.get("all_count")) or 0,
+            "items": items,
+            "next": next_offset if has_more else None,
+        }
+
+    def replies(self, bvid, root, *, cursor=""):
+        """Nested replies (楼中楼) of one top-level comment."""
+        meta = self._video_meta(bvid)
+        aid = meta.get("aid")
+        if not aid:
+            raise BrowseUnavailable("video has no aid")
+        root = str(root or "").strip()
+        if not root.isdigit():
+            raise BrowseError("Invalid root")
+        page = int(_digits(cursor or "1", "cursor"))
+        if page < 1:
+            page = 1
+        data = self._data(
+            "/x/v2/reply/reply?type=1&oid=%s&root=%s&ps=10&pn=%d" % (aid, root, page)
+        )
+        rows = data.get("replies") if isinstance(data.get("replies"), list) else []
+        items = [view for view in (_reply_view(row, previews=0) for row in rows) if view is not None]
+        info = data.get("page") if isinstance(data.get("page"), dict) else {}
+        total = _count(info.get("count")) or 0
+        return {"root": root, "total": total, "items": items, "next": str(page + 1) if page * 10 < total else None}
+
+    # ----- page settings (video autoplay / danmaku style) -------------------
+    def settings(self):
+        if self.settings_get is None:
+            return {"ok": True, "available": False}
+        try:
+            data = self.settings_get()
+        except Exception:
+            return {"ok": True, "available": False}
+        return {"ok": True, "available": True, **(data if isinstance(data, dict) else {})}
+
+    def set_settings(self, payload):
+        if self.settings_set is None:
+            return {"ok": False, "state": "unavailable", "available": False}
+        if not isinstance(payload, dict):
+            raise BrowseError("Invalid settings")
+        try:
+            data = self.settings_set(payload)
+        except ValueError as exc:
+            raise BrowseError(str(exc) or "Invalid settings")
+        except OSError:
+            return {"ok": False, "state": "write-failed"}
+        return {"ok": True, "available": True, **(data if isinstance(data, dict) else {})}
+
     # ----- playback relay -------------------------------------------------
     def play_url(self, url):
         if not isinstance(url, str) or not url.startswith(_VIDEO_PREFIX):
             raise BrowseError("Unsupported url")
         if any(ch.isspace() for ch in url) or len(url) > 512:
             raise BrowseError("Unsupported url")
+        bvid, page = _video_ref(url)
         if self.play is None:
             raise BrowseUnavailable("playback helper unavailable")
         with self._play_lock:
@@ -732,6 +938,7 @@ class BrowseService:
         if ok:
             self._ready_at = self.clock()
             self._ready_url = url
+            self._play = {"bvid": bvid, "page": page, "at": self._ready_at}
         result = {
             "ok": ok,
             "state": status.get("state") or ("ready" if ok else "error"),
@@ -763,20 +970,51 @@ class BrowseService:
             return None
         return value if value > 0 else None
 
+    def _page_info(self, bvid, page):
+        """(duration seconds, number of pages) of the playing video, when known."""
+        try:
+            meta = self._video_meta(bvid)
+        except Exception:
+            return None, None
+        pages = meta.get("pages") or []
+        for item in pages:
+            if item.get("page") == page and item.get("duration"):
+                return item["duration"], (len(pages) or None)
+        return (meta.get("duration") or None), (len(pages) or None)
+
     def play_status(self):
-        """Report whether the most recent ready play request has been picked up."""
+        """Playback state of the most recent play request.
+
+        ``playing`` turns true when PotPlayer asks for the subtitle file after
+        the request; ``ended`` is a best-effort estimate: the page duration
+        counted from that moment (pausing or seeking makes it approximate).
+        """
         ready = self._ready_at
+        info = self._play if isinstance(self._play, dict) else {}
         if ready is None:
-            return {"ok": True, "playing": False, "pending": False, "elapsed": None}
+            return {"ok": True, "playing": False, "pending": False, "elapsed": None,
+                    "bvid": None, "page": None, "page_count": None, "duration": None, "started_at": None, "ended": False}
         now = self.clock()
         elapsed = max(0.0, now - ready)
         signal = self.playback_signal()
-        playing = signal is not None and signal >= ready - 1.0 and elapsed <= 120.0
+        started = signal is not None and signal >= ready - 1.0
+        duration = None
+        page_count = None
+        if started and info.get("bvid"):
+            duration, page_count = self._page_info(info.get("bvid"), info.get("page") or 1)
+        ended = bool(started and duration and (now - signal) >= duration + ENDED_SLACK)
+        playing = bool(started and not ended)
         return {
             "ok": True,
             "playing": playing,
             "pending": not playing,
             "elapsed": round(elapsed, 3),
+            "bvid": info.get("bvid"),
+            "page": info.get("page"),
+            "page_count": page_count,
+            "duration": duration,
+            "started_at": signal if started else None,
+            "ended": ended,
         }
 
     def login_now(self):
@@ -945,6 +1183,35 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             except Exception:
                 self._json(500, {"ok": False, "state": "internal-error"}, head)
             return
+        if parsed.path == "/api/settings":
+            try:
+                self._json(200, self.server.service.settings(), head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
+        if parsed.path in {"/api/video", "/api/comments", "/api/replies"}:
+            query = parse_qs(parsed.query, keep_blank_values=True)
+
+            def first(name):
+                values = query.get(name)
+                return values[0] if values else ""
+
+            try:
+                if parsed.path == "/api/video":
+                    payload = {"video": self.server.service.video(first("bvid"))}
+                elif parsed.path == "/api/comments":
+                    payload = self.server.service.comments(
+                        first("bvid"), sort=first("sort") or "hot", cursor=first("cursor"))
+                else:
+                    payload = self.server.service.replies(first("bvid"), first("root"), cursor=first("cursor"))
+                self._json(200, {"ok": True, **payload}, head)
+            except BrowseError as exc:
+                self._json(400, {"ok": False, "state": "bad-request", "detail": str(exc)}, head)
+            except BrowseUnavailable as exc:
+                self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)}, head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
         if parsed.path.startswith("/icons/"):
             raw_name = parsed.path[len("/icons/"):]
             name = raw_name[:-4] if raw_name.endswith(".svg") else raw_name
@@ -996,7 +1263,7 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
             self._json(403, {"ok": False, "state": "forbidden"})
             return
         parsed = urlsplit(self.path)
-        if parsed.path not in {"/api/play", "/api/login", "/api/login/qr", "/api/login/qr/cancel", "/api/logout", "/api/window"}:
+        if parsed.path not in {"/api/play", "/api/login", "/api/login/qr", "/api/login/qr/cancel", "/api/logout", "/api/window", "/api/settings"}:
             self._json(404, {"ok": False, "state": "not-found"})
             return
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -1029,6 +1296,8 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.service.login_qr_cancel())
             elif parsed.path == "/api/window":
                 self._json(200, self.server.service.set_window_auto_scale(body.get("auto_scale")))
+            elif parsed.path == "/api/settings":
+                self._json(200, self.server.service.set_settings(body))
             else:
                 self._json(200, self.server.service.logout_now())
         except BrowseError as exc:

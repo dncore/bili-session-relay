@@ -670,8 +670,14 @@ class BrowseServerTests(unittest.TestCase):
                        "authorBar", "authorSetsBtn", "scrollbar-gutter", "fmtCount",
                        "searchHint", "wheel", "font-size: clamp",
                        "pullText", "pullFeed", "PULL", "skel-line", "showSkeleton",
-                       "clearSkeleton", "autoScale", "/api/window"):
+                       "clearSkeleton", "autoScale", "/api/window",
+                       "npHandle", "np-grip", "npPane", "npSort", "nextPlaybackTarget",
+                       "segOnEnded", "dmFontSize", "dmDensity", "/api/settings",
+                       "ICON_REV", "refreshSkeleton", "linear-gradient(to top"):
             self.assertIn(needle, text)
+        # the playing-now drawer exists exactly once in the markup (singleton)
+        self.assertEqual(text.count('id="np"'), 1)
+        self.assertEqual(text.count("id=\"npHandle\""), 1)
 
     def test_window_endpoint_and_auto_scale_toggle(self):
         # No keeper attached (manual browse-serve): reported as unavailable.
