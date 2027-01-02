@@ -678,7 +678,13 @@ class BrowseServerTests(unittest.TestCase):
                        "ICON_REV", "refreshSkeleton", "linear-gradient(to top",
                        "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 33.333vh;",
                        "NP_HEIGHT_DEFAULT", "npDragStart", "npScrollBy", "ns-resize", "biliBrowseNpHeight", "npSmoothStep",
-                       "trigger: 140", "events: 2", "dwell: 80",
+                       "npTabRelated", "npEnsureRelated", "npRelatedRow", "npSearchFor", "np-rel", "np-rel-thumb",
+                       "userExpanded", "biliBrowseNpExpanded", "data-topic", "data-tag", 'data-nptab="related"'):
+            self.assertIn(needle, text)
+        # the related-videos entry lives in the playing panel, not in the header tab bar
+        self.assertNotIn('data-kind="related"', text)
+        self.assertEqual(text.count('data-nptab="related"'), 1)
+        for needle in ("trigger: 140", "events: 2", "dwell: 80",
                        "正在确认会话…", "会话已续期并同步 Cookie", 'data.sync === "updated"'):
             self.assertIn(needle, text)
         self.assertNotIn("正在检查会话并同步 Cookie", text)

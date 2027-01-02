@@ -199,6 +199,21 @@
   .np-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
   .np-chip { background: var(--chip); color: #c9cdd3; border-radius: .8rem; padding: .06rem .55rem; font-size: .86rem; }
   .np-chip.topic { color: #ffa8c0; background: rgba(251, 114, 153, .14); }
+  /* topics and tags are buttons: clicking one searches for it (like Bilibili's web video page) */
+  button.np-chip { border: 0; cursor: pointer; font: inherit; font-size: .86rem; line-height: 1.5; transition: background .12s, filter .12s; }
+  button.np-chip:hover { background: #31353a; filter: brightness(1.12); }
+  button.np-chip.topic:hover { background: rgba(251, 114, 153, .28); }
+  button.np-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  /* related-videos tab: small cards with cover, duration, title, author and counts */
+  .np-rel { display: flex; gap: .55rem; padding: .32rem .1rem; border-top: 1px solid #26292e; cursor: pointer; border-radius: .4rem; }
+  .np-rel:first-child { border-top: 0; }
+  .np-rel:hover { background: #23262b; }
+  .np-rel-thumb { position: relative; flex: none; width: 7.2rem; height: 4.05rem; border-radius: .35rem; overflow: hidden; background: #2a2d31; }
+  .np-rel-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .np-rel-dur { position: absolute; right: .25rem; bottom: .25rem; background: rgba(0, 0, 0, .72); color: #fff; border-radius: .2rem; padding: 0 .25rem; font-size: .78rem; line-height: 1.5; }
+  .np-rel-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+  .np-rel-title { font-size: .92rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .np-rel-meta { color: var(--muted); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .np-page-row { display: flex; align-items: center; gap: .5rem; width: 100%; text-align: left; background: transparent; padding: .3rem .35rem; border-radius: .4rem; color: var(--text); }
   .np-page-row:hover { background: #23262b; }
   .np-page-row.on { background: rgba(251, 114, 153, .14); color: #fff; }
@@ -246,7 +261,6 @@
       <button type="button" class="tab" data-kind="dynamic" title="动态" aria-label="动态"></button>
       <button type="button" class="tab" data-kind="favorites" title="收藏" aria-label="收藏"></button>
       <button type="button" class="tab" data-kind="history" title="历史" aria-label="历史"></button>
-      <button type="button" class="tab" data-kind="related" title="相关" aria-label="相关"></button>
     </nav>
     <span class="spacer"></span>
     <button type="button" class="tab tool" id="refresh" title="刷新当前列表（已在顶部时再按 Home 也可刷新）" aria-label="刷新"></button>
@@ -352,6 +366,7 @@
       <button type="button" data-nptab="info" class="on">简介</button>
       <button type="button" data-nptab="pages" id="npTabPages" hidden>分P</button>
       <button type="button" data-nptab="comments" id="npTabComments">评论</button>
+      <button type="button" data-nptab="related" id="npTabRelated">相关</button>
       <span class="np-sort" id="npSort" hidden>
         <button type="button" data-npsort="hot" class="on">最热</button>
         <button type="button" data-npsort="new">最新</button>
@@ -1131,7 +1146,6 @@
     if (kind === "home") { switchTo(getView("home", { tab: "home" })); return; }
     if (kind === "dynamic") { switchTo(getView("dynamic", { tab: "dynamic" })); return; }
     if (kind === "history") { switchTo(getView("history", { tab: "history" })); return; }
-    if (kind === "related") { switchTo(getView("related", { bvid: lastBvid, tab: "related" })); return; }
     if (kind === "favorites") { openFavorites(); return; }
   }
   function ensureFolders() {
@@ -1274,8 +1288,19 @@
     state: "closed", tab: "info", lastTab: "", bvid: "", page: 1, pagesOpen: false,
     video: null, videoError: "", videoLoading: false,
     comments: null, replies: {}, token: 0,
-    heightFrac: 1 / 3, suppressClick: false
+    heightFrac: 1 / 3, suppressClick: false,
+    userExpanded: false, related: null
   };
+
+  // ----- expand / collapse: the user's choice is remembered; playing never expands it -----
+  // (localStorage.biliBrowseNpExpanded: "1" = the user expanded the panel, "0" / absent = collapsed)
+  var NP_EXPANDED_KEY = "biliBrowseNpExpanded";
+  function npLoadExpanded() {
+    try { return localStorage.getItem(NP_EXPANDED_KEY) === "1"; } catch (e) { return false; }
+  }
+  function npSaveExpanded() {
+    try { localStorage.setItem(NP_EXPANDED_KEY, np.userExpanded ? "1" : "0"); } catch (e) {}
+  }
 
   // ----- panel height: default a third of the window, drag the handle to resize -----
   var NP_HEIGHT_KEY = "biliBrowseNpHeight";
@@ -1415,6 +1440,7 @@
     if (!np.el) return;
     np.heightFrac = npLoadHeight();
     npApplyHeight();
+    np.userExpanded = npLoadExpanded();
     np.handle.title = "点击折叠 / 展开 · 上下拖动调整高度（默认 1/3 窗口）";
     np.handle.addEventListener("click", function () {
       if (np.suppressClick) { np.suppressClick = false; return; }
@@ -1444,8 +1470,15 @@
   }
   function npToggle() {
     if (!np.bvid) return;
-    if (np.state === "peek") npSetState("collapsed");
-    else { npSetState("peek"); npRender(); }
+    if (np.state === "peek") {
+      np.userExpanded = false;
+      npSetState("collapsed");
+    } else {
+      np.userExpanded = true;
+      npSetState("peek");
+      npRender();
+    }
+    npSaveExpanded();
   }
   function pageOfUrl(url) {
     var m = /[?&]p=(\d+)/.exec(String(url || ""));
@@ -1460,9 +1493,13 @@
     if (changed) {
       np.video = null; np.videoError = ""; np.videoLoading = false;
       np.comments = null; np.replies = {}; np.tab = "info"; np.lastTab = ""; np.pagesOpen = false;
+      np.related = null;
       npLoadVideo();
     }
-    npSetState("peek");
+    // Starting a video no longer expands the panel: an already visible panel keeps
+    // whatever the user chose (peek stays peek, collapsed stays collapsed); a hidden
+    // panel appears in the remembered state (collapsed unless the user had expanded it).
+    if (np.state === "closed") npSetState(np.userExpanded ? "peek" : "collapsed");
     npRender();
   }
   function npLoadVideo() {
@@ -1509,6 +1546,7 @@
       b.classList.toggle("on", tab === np.tab);
       if (tab === "pages") { b.hidden = pages <= 1; b.textContent = "分P " + pages; }
       if (tab === "comments") b.textContent = total ? ("评论 " + fmtCount(total)) : "评论";
+      if (tab === "related") b.textContent = (np.related && np.related.loaded && np.related.items.length) ? ("相关 " + np.related.items.length) : "相关";
     });
     np.sortBox.hidden = np.tab !== "comments";
     Array.prototype.forEach.call(np.sortBox.querySelectorAll("button"), function (b) {
@@ -1534,6 +1572,8 @@
       npRenderPages(pane);
     } else if (np.tab === "comments") {
       npRenderComments(pane);
+    } else if (np.tab === "related") {
+      npRenderRelated(pane);
     } else {
       npRenderInfo(pane);
     }
@@ -1548,15 +1588,103 @@
     if (v.topics && v.topics.length) {
       pane.appendChild(npEl("div", "np-label", "话题"));
       var row = npEl("div", "np-chips");
-      v.topics.forEach(function (t) { row.appendChild(npEl("span", "np-chip topic", "#" + t + "#")); });
+      v.topics.forEach(function (t) {
+        // topics and tags behave like on bilibili.com: clicking one searches for it
+        var chip = npEl("button", "np-chip topic", "#" + t + "#");
+        chip.type = "button";
+        chip.setAttribute("data-topic", t);
+        chip.title = "搜索话题：" + t;
+        chip.addEventListener("click", function () { npSearchFor(t); });
+        row.appendChild(chip);
+      });
       pane.appendChild(row);
     }
     if (v.tags && v.tags.length) {
       pane.appendChild(npEl("div", "np-label", (v.topics && v.topics.length) ? "标签" : "话题与标签"));
       var row2 = npEl("div", "np-chips");
-      v.tags.forEach(function (t) { row2.appendChild(npEl("span", "np-chip", t.name)); });
+      v.tags.forEach(function (t) {
+        var chip = npEl("button", "np-chip", t.name);
+        chip.type = "button";
+        chip.setAttribute("data-tag", t.name);
+        chip.title = "搜索标签：" + t.name;
+        chip.addEventListener("click", function () { npSearchFor(t.name); });
+        row2.appendChild(chip);
+      });
       pane.appendChild(row2);
     }
+  }
+  // Clicking a topic / tag chip switches the list to the site-wide video search for it
+  // (same as the search box submit: a cached "search" view keyed by the keyword).
+  function npSearchFor(keyword) {
+    var q = String(keyword || "").trim();
+    if (!q) return;
+    switchTo(getView("search", { q: q }));
+    toast("搜索：" + q, 1200);
+  }
+
+  // ----- related videos (panel tab) -------------------------------------------
+  function npEnsureRelated() {
+    if (!np.related) np.related = { bvid: np.bvid, items: [], loaded: false, loading: false, error: "" };
+    var rel = np.related;
+    if (rel.loaded || rel.loading) return;
+    rel.loading = true;
+    rel.error = "";
+    var bvid = np.bvid;
+    fetchJson("/api/feed?kind=related&bvid=" + encodeURIComponent(bvid)).then(function (data) {
+      if (bvid !== np.bvid || np.related !== rel) return;
+      rel.loading = false;
+      rel.loaded = true;
+      if (!data || !data.ok) { rel.error = (data && (data.detail || data.state)) || "加载失败"; npRender(); return; }
+      rel.items = data.items || [];
+      npRender();
+    }).catch(function () {
+      if (bvid !== np.bvid || np.related !== rel) return;
+      rel.loading = false;
+      rel.loaded = true;
+      rel.error = "本地服务无响应";
+      npRender();
+    });
+  }
+  function npRelatedRow(item) {
+    var row = npEl("div", "np-rel");
+    row.setAttribute("data-bvid", item.bvid);
+    var thumb = npEl("div", "np-rel-thumb");
+    if (item.cover) {
+      var img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = "";
+      img.src = item.cover;
+      thumb.appendChild(img);
+    }
+    if (item.duration) thumb.appendChild(npEl("span", "np-rel-dur", fmtDur(item.duration)));
+    row.appendChild(thumb);
+    var info = npEl("div", "np-rel-info");
+    info.appendChild(npEl("div", "np-rel-title", item.title || "(无标题)"));
+    var bits = [];
+    if (item.author) bits.push(item.author);
+    if (item.views !== null && item.views !== undefined) bits.push(fmtCount(item.views) + "播放");
+    if (item.danmaku !== null && item.danmaku !== undefined) bits.push(fmtCount(item.danmaku) + "弹幕");
+    if (bits.length) info.appendChild(npEl("div", "np-rel-meta", bits.join(" · ")));
+    row.appendChild(info);
+    row.addEventListener("click", function () { npPlayRelated(item); });
+    return row;
+  }
+  function npPlayRelated(item) {
+    if (!item || !item.bvid) return;
+    playItem({ bvid: item.bvid, url: VIDEO_BASE + item.bvid });
+  }
+  function npRenderRelated(pane) {
+    var rel = np.related;
+    if (!rel || (!rel.loaded && rel.loading)) { pane.appendChild(npEl("div", "np-loading", "正在加载相关视频…")); return; }
+    if (rel.error && !rel.items.length) {
+      pane.appendChild(npEl("div", "np-empty", "相关视频加载失败：" + rel.error));
+      var retry = npEl("button", "np-loadmore", "重试");
+      retry.addEventListener("click", function () { np.related = null; npEnsureRelated(); npRender(); });
+      pane.appendChild(retry);
+      return;
+    }
+    if (!rel.items.length) { pane.appendChild(npEl("div", "np-empty", "没有相关视频。")); return; }
+    rel.items.forEach(function (item) { pane.appendChild(npRelatedRow(item)); });
   }
   function npFindPage(pages, pageNo) {
     for (var i = 0; i < pages.length; i++) if (pages[i].page === pageNo) return pages[i];
@@ -1613,6 +1741,7 @@
     if (np.tab === tab) return;
     np.tab = tab;
     if (tab === "comments") npEnsureComments();
+    if (tab === "related") npEnsureRelated();
     npRender();
   }
   function npSetSort(sort) {
