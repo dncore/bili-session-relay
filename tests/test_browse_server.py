@@ -692,7 +692,10 @@ class BrowseServerTests(unittest.TestCase):
                        "主窗口移动或缩放时，列表窗口按比例跟随，不超出屏幕。",
                        "仅通过 PotPlayer（F8）打开列表页时可用。",
                        "播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。",
-                       "前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。"):
+                       "前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。",
+                       # resume: the page asks the relay for the account's Bilibili progress and reports it
+                       "noteResume", "/api/resume", "将从上次进度 ", "resumeNote()", '\"PotPlayer 已开始播放\" + resumeNote()',
+                       "play.resume = 0;"):
             self.assertIn(needle, text)
         # the old small-print copy (long sentences, labels that wrapped) is gone
         for gone in ("留空为不限", "跟随 PotPlayer 主窗口", "竖屏按视频画幅判断",

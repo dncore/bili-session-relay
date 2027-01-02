@@ -3,7 +3,7 @@
 本项目从空的 Git 历史开始，独立实现 B 站网页会话按需维护、轻量扫码登录小窗、用户级 `potplayer://` 协议入口、PotPlayer 设置同步、本地弹幕 / 字幕转换，以及 PotPlayer 内置的本地 B 站列表页（本地页服务 + 独立扩展 + 窗口几何记忆）。
 
 - **本仓库不含上游解析器代码**：不携带、不复制 `chen310/BilibiliPotPlayer` 的解析器代码，也不修改其安装文件或油猴脚本。`potplayer/` 下的 AngelScript 扩展与桥接脚本为独立实现（只调用 PotPlayer 公开的扩展 API 与 `potPlayer.video-click` 消息），不解析 B 站视频流。
-- **fork 是另一回事**：`dncore/BilibiliPotPlayer` 是对上游仓库的 fork（保留原作者署名注释），只做两处小改：CDN 请求的 Referer 头 / 镜像节点优先级，以及配置文件变更热重载。它不属于本仓库的净室范围；上游未声明许可证，修改只在 fork 仓库发布、供参考，不再分发。
+- **fork 是另一回事**：`dncore/BilibiliPotPlayer` 是对上游仓库的 fork（保留原作者署名注释），只做三处小改：CDN 请求的 Referer 头 / 镜像节点优先级、配置文件变更热重载，以及按 B 站官方进度（`/x/player/wbi/v2` 的 `last_play_time` / `last_play_cid`）写 `MetaData["seek"]` 续播。它不属于本仓库的净室范围；上游未声明许可证，修改只在 fork 仓库发布、供参考，不再分发。
 - 不复制 Danmaku2ASS、`lm379/subtitle` 等第三方转换器的代码；ASS/SRT 转换与弹幕排版为本项目独立实现，仅遵循上游插件公开的 `danmaku.server` HTTP 参数约定与 B 站公开的 XML/JSON 数据格式。
 - 登录使用 B 站官方登录页：后台专用无头 Chrome 加载官方页面，本项目只提取官方二维码 PNG 并显示在本机 Tk 小窗；扫码、手机确认和风险控制均由官方页面完成，不模拟登录接口，不保存或读取账号密码。
 - 会话续期先记录 pending，再通过 B 站官方页面完成；只有服务端明确返回无续期要求且新 token/Cookie 成对匹配后才提交。当前官方换票页使用的 RSA 公钥是公开加密材料，不是账号凭证。

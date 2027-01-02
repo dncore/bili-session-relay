@@ -12,7 +12,7 @@
 
 **第 0 步（只需做一次，约 1 分钟）：把解析插件放进 PotPlayer。** 没有它 PotPlayer 认不出 B 站链接，后面的登录也无处写 Cookie。
 
-1. 拿到插件文件（fork 版，修了「启动慢 / 只有画面没声音」和「改完 Cookie 要重启」）：`git clone https://github.com/dncore/BilibiliPotPlayer.git`，或在 GitHub 页面下载 ZIP。用得到的在 `Media\PlayParse\`：`MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico`、`Bilibili_Config.json`。
+1. 拿到插件文件（fork 版，修了「启动慢 / 只有画面没声音」「改完 Cookie 要重启」，并支持「按 B 站进度续播」）：`git clone https://github.com/dncore/BilibiliPotPlayer.git`，或在 GitHub 页面下载 ZIP。用得到的在 `Media\PlayParse\`：`MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico`、`Bilibili_Config.json`。
 2. 把这三个文件复制到 `%ProgramFiles%\DAUM\PotPlayer\Extension\Media\PlayParse\`（典型是 `C:\Program Files\DAUM\PotPlayer\...`，装在别处就换成你的路径）。
 3. 打开 PotPlayer → `F5` → 扩展功能 → 媒体播放列表/项目 → `Bilibili` → 账户设置 → 配置文件路径填上一步那个 `Bilibili_Config.json` 的完整路径 → 确定。
 
@@ -65,7 +65,7 @@ python -m venv .venv
 - **接管 `potplayer://` 协议**：点按钮的瞬间先做一次**按需续期**（走 B 站官方 `cookie/info` → 换票 / 确认流程），拿到确认过的新 Cookie 才写配置、才启动 PotPlayer；
 - **会话彻底失效时**弹一个小二维码窗口就地重登（后台无头 Chrome 加载官方登录页，小窗只显示官方二维码）；
 - 给 PotPlayer 加了**内置 B 站列表页**（`install-browser`）：在播放器里按 F8 就能逛首页 / 动态 / 收藏 / 历史 / 搜索（「相关视频」在播放面板的「相关」页签里），点开同样先续期再播放；
-- fork 的解析插件做了两处修复：**CDN 请求的 Referer 头**（解决启动慢 / 只有画面没声音）和**配置热重载**（续期后的 Cookie 不必重启 PotPlayer）。
+- fork 的解析插件做了三处改动：**CDN 请求的 Referer 头**（解决启动慢 / 只有画面没声音）、**配置热重载**（续期后的 Cookie 不必重启 PotPlayer）和**按 B 站官方进度续播**（`MetaData["seek"]`，见下文「续播」）。
 
 ## 前置条件
 
@@ -222,7 +222,8 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 旧实例回收 | 通过中继播放时自动 | 先请求旧 PotPlayer 正常关闭（超时才强杀），再 `/new` 启动全新实例，避免第二个视频打不开 |
 | 播放确认 | 列表页 pending 反馈 | 页面轮询 `/api/play-status`，等到 PotPlayer 真的开始播放才显示「PotPlayer 已开始播放」 |
 | 诊断 | `tools/potplayer_probe.ps1` | 在独立不可见桌面起临时实例，按秒记录音频会话 / IO / 连接（不碰正在用的窗口） |
-| 解析插件修复 | fork 仓库 | Referer 尾斜杠 + 镜像节点优先；配置变更热重载 |
+| 续播进度 | 播放时自动（两条路径都走） | 按 **B 站官方进度**续播：解析插件从它本来就会请求的 `/x/player/wbi/v2` 里读 `last_play_time`（毫秒）与 `last_play_cid`，把位置写进 PotPlayer 的 `MetaData["seek"]`（秒）；账号在别的设备上看的进度同样生效，与 PotPlayer 自己的播放记忆无关。看完了（负值）/ 没看过（0）/ 另一分P 的位置 → 从头播。列表页会提示「将从上次进度 2:22 继续播放」
+| 解析插件修复 | fork 仓库 | Referer 尾斜杠 + 镜像节点优先；配置变更热重载；按 B 站官方进度续播（`MetaData["seek"]`） |
 
 ## 数据存放位置与隐私
 
@@ -278,6 +279,8 @@ Get-Content -LiteralPath "$env:LOCALAPPDATA\BiliSessionRelay\logs\on-demand.log"
 | 播放了视频，底部只有一条小横条，面板没展开 | 设计如此：播放不再自动展开面板，展开 / 折叠只按你自己的操作来（点一下条带正中的胶囊展开，这个选择会被记住，之后换视频也保持展开）。 |
 | 点卡片没反应（只点封面或标题才播放） | 设计如此：只有封面和标题是播放热区（鼠标移上去会看到手型光标，封面正中浮出播放按钮）；作者名进 UP 主主页，时间 / 空白处不响应。 |
 | 面板里的「相关」在哪 | 在播放面板里，与「简介」「评论」同一排页签（原先顶部的「相关」页签已移走）。它列的是**当前正在播放的视频**的相关推荐，点一条就播它。 |
+| 点开视频还是从头开始，没有续播 | 先确认 PotPlayer 里装的是 fork 版解析插件（`dncore/BilibiliPotPlayer` 的 `master`，`MediaPlayParse - Bilibili.as` 里有 `MetaData["seek"]`）并已**完全退出重开 PotPlayer**（脚本只在启动时加载）。续播只认 B 站账号自己的进度：没看过（`last_play_time = 0`）、已看完（负值，如 -1000）、或这条进度记在另一个分 P 上（`last_play_cid` ≠ 当前 cid）时都从头播，这与 B 站网页一致。多 P 视频从历史页签点进去会直接落到上次看的那一 P（链接带 `?p=N`）。 |
+| 想从头重看某个已经看了一部分的视频 | 目前没有单独的「从头播放」按钮：在 PotPlayer 里拖回开头即可。 |
 | 点面板里的话题 / 标签 | 与 B 站网页版一致：点一下就会按该关键词搜索（列表切到全站视频搜索结果，搜索框填上关键词）。 |
 | 面板里滚动滚轮没反应 / 滚到了背后的列表 | 面板展开时，指针落在面板内的滚轮只滚面板内容；如果面板内容不足一屏或已滚到头，多余的滚轮会被丢弃，不会带动背后的列表。 |
 | 单P 视频看不到分P 页签 | 设计如此：只有一个分 P 的视频不显示分P页签；多 P 视频的页签默认收缩为一行「当前 P」，点它展开全部分 P。 |
@@ -421,7 +424,33 @@ docs/CLEAN-ROOM.md     净室说明
 
 - **设置面板排版（放大字号、加宽、不折行、说明精简）**：面板宽度 `min(27rem, calc(100% - 1rem))` —— 在 431px 宽的 PotPlayer 列表窗口里是 338px（原 244px），窗口更窄时最多占满可用宽度减 1rem，不会越界。文字整体放大：面板基础 `1.08rem`（13.5px，原 11.5px），组标题 `.plabel` 用 `1rem` 半粗（`#a6abb2`），复选项 `1.08rem`，滑杆行 `.prange` `1.02rem`，说明文字 `.phint` 用 `.9rem` 并把颜色从 `#6f7378` 提亮到 `#949aa2`。**选项文字不折行**：组标题、复选项、滑杆标签 / 数值都带 `white-space: nowrap`，长标签同步缩短（「窗口自动缩放（跟随主窗口）」「时长范围（分钟，留空不限）」「视频 · 播放完后」），加宽后全部单行显示。**说明文字精简**（括号内为原字数）：竖屏「按画幅（高 > 宽）判定；首次开启需逐条查询，稍慢。」26 字（原 37）、自动缩放「主窗口移动或缩放时，列表窗口按比例跟随，不超出屏幕。」26 字（原 49；无窗口看护时「仅通过 PotPlayer（F8）打开列表页时可用。」）、播放完后「播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。」44 字（原 84）、弹幕「前四项写入 Bilibili_Config.json，下次播放生效；同屏密度实时生效（越小越少）。」49 字（原 104）。组间距略收紧（`#panel` gap `.62rem`、`.pgroup` gap `.22rem`），`max-height` 放宽到 `calc(100vh - 6.2rem)`：在 431×641 的 PotPlayer 列表窗口里整块面板（543px）不需要滚动；窗口更矮时照旧在面板内平滑滚动。
 - **其它**：设置面板现含 **单列 / 双列**、**时长范围过滤**、**隐藏竖屏**、**窗口自动缩放**、**播放完后**、**弹幕** 六组；面板本身限高可滚动（窗口较矮或底部抽屉展开时也不会被遮住：页头层级高于抽屉，抽屉高于列表）。窗口位置 / 大小记忆保持不变；点卡片播放的 pending 反馈与播放确认流程不变。
-- **服务端新增接口**：`GET /api/video?bvid=`（标题 / 简介 / 话题 / 标签 / 分P / 统计）、`GET /api/comments?bvid=&sort=hot|new&cursor=`（游标翻页）、`GET /api/replies?bvid=&root=&cursor=`（楼中楼，页码翻页）、`GET|POST /api/settings`（视频与弹幕设置，POST 支持部分更新：`{"video":{"onEnded":"next"}}`、`{"danmaku":{"fontSize":36,"density":0.5}}`）。`/api/play-status` 在原有字段外增加 `bvid` / `page` / `page_count` / `duration` / `started_at` / `ended`，并且 `playing` 不再有 120 秒上限（只要本次播放已收到字幕请求且未判定结束就一直为真）。
+- **服务端新增接口**：`GET /api/video?bvid=`（标题 / 简介 / 话题 / 标签 / 分P / 统计）、`GET /api/resume?bvid=&page=`（B 站官方续播位置，秒，0 = 从头）、`GET /api/comments?bvid=&sort=hot|new&cursor=`（游标翻页）、`GET /api/replies?bvid=&root=&cursor=`（楼中楼，页码翻页）、`GET|POST /api/settings`（视频与弹幕设置，POST 支持部分更新：`{"video":{"onEnded":"next"}}`、`{"danmaku":{"fontSize":36,"density":0.5}}`）。`/api/play-status` 在原有字段外增加 `bvid` / `page` / `page_count` / `duration` / `started_at` / `ended`，并且 `playing` 不再有 120 秒上限（只要本次播放已收到字幕请求且未判定结束就一直为真）。
+
+### 续播：按 B 站官方进度（不依赖 PotPlayer 的播放记忆）
+
+B 站网页播放器「上次看到哪儿，下次从哪儿继续」读的是 `/x/player/wbi/v2` 响应里的两个字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `last_play_time` | 账号在该视频上到达的位置，单位**毫秒**（实测：历史里 `progress = 142` 秒 ⇒ `142000`）；`0` = 没有观看记录；**负值**（实测 `-1000`）= 已经看完 |
+| `last_play_cid` | 这个位置属于哪一个分 P 的 `cid`（多 P 视频只有一个位置，记在最后看的那一 P 上） |
+
+这些数据存在 B 站账号里，所以在手机 / 网页 / 其它设备上看的进度也同步生效 —— 哪怕 PotPlayer 从来没播过这个视频。
+
+**实际让 PotPlayer 跳到那个位置的是 fork 的解析插件**（[dncore/BilibiliPotPlayer](https://github.com/dncore/BilibiliPotPlayer) 的 `master`，`MediaPlayParse - Bilibili.as` 的 `Video()`）：它为了弹幕 / 字幕本来就请求 `/x/player/wbi/v2?bvid=…&cid=…`，现在从同一份响应里取 `last_play_time` 与 `last_play_cid`，当 `last_play_time > 0` 且 `last_play_cid` 等于当前 `cid` 时，把 `last_play_time / 1000`（秒）写进 `MetaData["seek"]` —— 这是 PotPlayer 自己 `Extension/api.txt` 里列出的 `MediaPlayParse` 元数据键（`seek int : start position in seconds. Used when no other start position is given`）。写的是「初始位置」，所以 PotPlayer 直接从该位置开始播，不是开播后再跳。
+
+| 情况 | 官方判定（= 插件的 `if`） | 结果 |
+| --- | --- | --- |
+| 看过一部分，且就是这一 P（`last_play_time > 0` 且 `last_play_cid == cid`） | 续播 | 从 `last_play_time ÷ 1000` 秒（向下取整）开始 |
+| 已看完（负值，如 `-1000`） | 不续播 | 从头 |
+| 没看过（`0`） | 不续播 | 从头 |
+| 多 P 视频：位置记在别的 P 上（`last_play_cid` 与当前 `cid` 不同） | 不续播 | 该 P 从头（去上次看的那一 P 才会续播） |
+
+两条播放路径都走解析插件的 `Video()`，所以都自动生效：`potplayer://` 协议入口（relay 启动 PotPlayer 打开视频 URL）与 F8 列表页（`potPlayer.video-click` 消息打开视频 URL）。`MetaData["seek"]` 优先于 PotPlayer 自己的「记忆播放位置」。
+
+**列表页上的提示**（只是告知，不参与跳转）：点击卡片后页面异步请求 `GET /api/resume?bvid=<bvid>&page=<p>`，relay 用同一份官方数据复算一次（`BrowseService.resume_point()` 调 `resume_seconds()`：`_video_meta()` 取 `aid` 与第 `page` 个分 P 的 `cid`，再用 WBI 签名请求 `/x/player/wbi/v2?aid=<aid>&cid=<cid>`）。`seconds > 0` 时提示「将从上次进度 2:22 继续播放」，播放确认后提示「PotPlayer 已开始播放 · 从 2:22 继续」；不续播时保持原文案。请求失败或未登录只是没有提示，不影响播放。
+
+**历史页签的链接**：`/api/feed?kind=history` 会把 `history.page` 放进卡片链接 —— 上次看的是第 3 P 就给出 `https://www.bilibili.com/video/BV…?p=3`（与 B 站历史页一致），于是点历史卡片会直接落到那一 P 并按上面的规则续播。
 
 ### 会话状态机
 
@@ -440,22 +469,23 @@ docs/CLEAN-ROOM.md     净室说明
 
 ### fork 的解析插件修复
 
-[dncore/BilibiliPotPlayer](https://github.com/dncore/BilibiliPotPlayer)（fork 自 chen310/BilibiliPotPlayer）的 `master` 上有两个提交，只改 `Media/PlayParse/MediaPlayParse - Bilibili.as`：
+[dncore/BilibiliPotPlayer](https://github.com/dncore/BilibiliPotPlayer)（fork 自 chen310/BilibiliPotPlayer）的 `master` 上有三个提交，只改 `Media/PlayParse/MediaPlayParse - Bilibili.as`：
 
 1. **Referer 尾斜杠 + 镜像节点优先**：PotPlayer 26.10.21 对没有尾斜杠的 `Referer: https://www.bilibili.com` 会丢掉整个 Referer 头 → mcdn 限速、新边缘节点 403 → 表现为启动很慢 / 只有画面没声音。修复：Referer 写成 `https://www.bilibili.com/`，并让 `baseUrl` / `backupUrl` 优先选择可用节点。
 2. **配置热重载**：每次 `PlayitemParse` / `PlaylistParse` 前比较配置文件内容，变了就重读 `ConfigData` → 续期后的新 Cookie 无需重启 PotPlayer 即生效。
+3. **按 B 站官方进度续播**：`Video()` 从 `/x/player/wbi/v2` 的响应里读 `last_play_time` / `last_play_cid`，满足「`last_play_time > 0` 且 `last_play_cid` 等于当前 `cid`」时写 `MetaData["seek"] = last_play_time / 1000`（秒）→ PotPlayer 从该位置开始播放（见上文「续播：按 B 站官方进度」）。
 
 上游仓库未声明许可证，修改版只发布在自己的 fork 仓库中，供参考。
 
 ## 测试与致谢
 
-仓库包含离线测试（191 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
+仓库包含离线测试（210 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -q
 node potplayer\test\bilibili_browser.test.mjs
 ```
 
-覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换（含同屏密度缩放行数）、本地 HTTP 服务、本地列表页服务（feed / play / play-status 含时长与 ended 估算 / icons / session 元数据 / logout / 页内二维码接口 / 作者主页与合集系列 / WBI 签名 / `/api/window` 自动缩放开关 / `/api/video` / `/api/comments` / `/api/replies` / `/api/settings`）、列表页扩展安装 / 卸载、窗口几何记忆与自动缩放比例跟随（缩放、平移、手动拖动重锚、工作区夹取、最小化忽略、持久化）、竖屏判定、轻量扫码小窗逻辑、退出登录（存档、配置 cookie、专用配置目录）、页内二维码登录控制器、弹幕样式写入（只改指定字段、保留注释与 cookie、范围校验、备份与 unchanged）与页面设置（onEnded / density 持久化、非法值不落盘）、列表页播放流程的 60 秒核对缓存（复用、generation 变化失效、过期、失败不缓存、login/logout 清缓存、pending/unverified/missing 记录不信任、弹幕失败降级为 unavailable）与 Cookie 等价判定（仅 `b_lsid` 不同 → unchanged 且不写文件）。
+覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换（含同屏密度缩放行数）、本地 HTTP 服务、本地列表页服务（feed / play / play-status 含时长与 ended 估算 / icons / session 元数据 / logout / 页内二维码接口 / 作者主页与合集系列 / WBI 签名 / `/api/window` 自动缩放开关 / `/api/video` / `/api/comments` / `/api/replies` / `/api/settings`）、列表页扩展安装 / 卸载、窗口几何记忆与自动缩放比例跟随（缩放、平移、手动拖动重锚、工作区夹取、最小化忽略、持久化）、竖屏判定、轻量扫码小窗逻辑、退出登录（存档、配置 cookie、专用配置目录）、页内二维码登录控制器、弹幕样式写入（只改指定字段、保留注释与 cookie、范围校验、备份与 unchanged）与页面设置（onEnded / density 持久化、非法值不落盘）、列表页播放流程的 60 秒核对缓存（复用、generation 变化失效、过期、失败不缓存、login/logout 清缓存、pending/unverified/missing 记录不信任、弹幕失败降级为 unavailable）与 Cookie 等价判定（仅 `b_lsid` 不同 → unchanged 且不写文件）、续播规则（`resume_seconds`：毫秒向下取整，小于 1 秒 / 0 / 负值 / 别的分 P 的 `last_play_cid` / 等于或超过时长都从头；`resume_point` 用 WBI 签名按 `aid` + 该分 P 的 `cid` 请求 `/x/player/wbi/v2`；`/api/resume` 接口 200 / 400 / 502；历史卡片链接带 `?p=N`）。
 
 感谢 **chen310** 的 [BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer)，为本项目提供了兼容目标；致谢不表示原作者认可本项目。接口流程参考 [bilibili-API-collect](https://github.com/pskdje/bilibili-API-collect/blob/main/docs/login/cookie_refresh.md) 的公开文档。详见 [净室说明](docs/CLEAN-ROOM.md)。

@@ -186,10 +186,13 @@ def _mid(value):
 
 def _item(*, bvid, title, cover, author="", duration=None, mid=None, progress=None,
           views=None, danmaku=None, likes=None, pubdate=None, viewed_at=None,
-          tag="", vertical=None):
+          tag="", vertical=None, page=None):
+    url = _VIDEO_PREFIX + bvid
+    if isinstance(page, int) and not isinstance(page, bool) and page > 1:
+        url += "?p=%d" % page
     return {
         "bvid": bvid,
-        "url": _VIDEO_PREFIX + bvid,
+        "url": url,
         "title": _clean(title),
         "cover": _cover(cover),
         "author": _clean(author),
@@ -218,6 +221,33 @@ def _is_vertical(dimension):
     if width <= 0 or height <= 0:
         return None
     return height > width
+
+
+def resume_seconds(last_play_time, last_play_cid, cid, duration=None):
+    """Bilibili's own "continue where you left off" rule, in seconds (0 = start over).
+
+    The web player reads two fields of /x/player/wbi/v2: last_play_time (milliseconds
+    the account had reached, account-wide - progress synced from another device counts)
+    and last_play_cid (the part that position belongs to). ``0`` means no record and a
+    negative value (e.g. ``-1000``) means watched to the end: both start from the
+    beginning. A position recorded for a different part is not applied to this one.
+    """
+    if isinstance(last_play_time, bool) or last_play_time is None:
+        return 0
+    try:
+        millis = int(last_play_time)
+    except (TypeError, ValueError):
+        return 0
+    if millis <= 0:
+        return 0
+    if not cid or str(last_play_cid) != str(cid):
+        return 0
+    seconds = millis // 1000
+    if seconds <= 0:
+        return 0
+    if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0 and seconds >= duration:
+        return 0
+    return int(seconds)
 
 
 def _video_ref(url):
@@ -621,7 +651,7 @@ class BrowseService:
                 bvid=bvid, title=row.get("title"), cover=row.get("cover"),
                 author=row.get("author_name"), mid=row.get("author_mid"),
                 duration=row.get("duration"), progress=row.get("progress"),
-                viewed_at=row.get("view_at"),
+                viewed_at=row.get("view_at"), page=_count(history.get("page")),
             ))
         nxt = None
         point = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
@@ -922,6 +952,40 @@ class BrowseService:
             return {"ok": False, "state": "write-failed"}
         return {"ok": True, "available": True, **(data if isinstance(data, dict) else {})}
 
+    # ----- resume position (Bilibili's own record) --------------------------
+    def resume_point(self, bvid, page=1):
+        """Seconds Bilibili's web player would resume this video / part at (0 = start).
+
+        Reads the account's progress through /x/player/wbi/v2 - the same response the
+        web player uses for "continue watching" - so a position saved from another
+        device is honoured even if PotPlayer never played the video.
+        """
+        bvid = (bvid or "").strip() if isinstance(bvid, str) else ""
+        if not _BVID.match(bvid):
+            raise BrowseError("Invalid bvid")
+        if isinstance(page, bool):
+            raise BrowseError("Invalid page")
+        try:
+            page = int(page)
+        except (TypeError, ValueError):
+            raise BrowseError("Invalid page") from None
+        if page < 1:
+            raise BrowseError("Invalid page")
+        meta = self._video_meta(bvid)
+        cid, duration = "", None
+        for row in (meta.get("pages") or []):
+            if row.get("page") == page:
+                cid, duration = str(row.get("cid") or ""), row.get("duration")
+                break
+        if not cid:
+            return {"seconds": 0, "page": page, "duration": None}
+        aid = meta.get("aid")
+        if not aid:
+            return {"seconds": 0, "page": page, "duration": duration}
+        data = self._signed_data("/x/player/wbi/v2", {"aid": aid, "cid": cid})
+        seconds = resume_seconds(data.get("last_play_time"), data.get("last_play_cid"), cid, duration)
+        return {"seconds": seconds, "page": page, "duration": duration}
+
     # ----- playback relay -------------------------------------------------
     def play_url(self, url):
         if not isinstance(url, str) or not url.startswith(_VIDEO_PREFIX):
@@ -1186,6 +1250,21 @@ class BrowseRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/settings":
             try:
                 self._json(200, self.server.service.settings(), head)
+            except Exception:
+                self._json(500, {"ok": False, "state": "internal-error"}, head)
+            return
+        if parsed.path == "/api/resume":
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            page = (query.get("page") or ["1"])[0] or "1"
+            try:
+                if not page.isdigit():
+                    raise BrowseError("Invalid page")
+                payload = self.server.service.resume_point((query.get("bvid") or [""])[0], int(page))
+                self._json(200, {"ok": True, **payload}, head)
+            except BrowseError as exc:
+                self._json(400, {"ok": False, "state": "bad-request", "detail": str(exc)}, head)
+            except BrowseUnavailable as exc:
+                self._json(502, {"ok": False, "state": "unavailable", "detail": str(exc)}, head)
             except Exception:
                 self._json(500, {"ok": False, "state": "internal-error"}, head)
             return

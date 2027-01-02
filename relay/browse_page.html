@@ -486,7 +486,7 @@
   var lastBvid = loadLastBvid();
   var authorSets = {};
   var lastSet = {};
-  var play = { bvid: "", state: "", token: 0, busy: false };
+  var play = { bvid: "", state: "", token: 0, busy: false, resume: 0 };
   var FILL_STREAK_LIMIT = 6;
 
   // ----- preferences ------------------------------------------------------
@@ -1259,6 +1259,21 @@
     setPlayState(state);
     if (toastText !== undefined) toast(toastText, toastMs);
   }
+  // " · 从 2:22 继续" once the resume point of this click is known, otherwise nothing
+  function resumeNote() {
+    return play.resume > 0 ? " · 从 " + fmtDur(play.resume) + " 继续" : "";
+  }
+  // Bilibili's own resume point for this video / part (see /api/resume). The parser
+  // plugin applies it as the initial position; the page only reports it.
+  function noteResume(token, bvid, page) {
+    fetchJson("/api/resume?bvid=" + encodeURIComponent(bvid) + "&page=" + (page || 1)).then(function (data) {
+      if (token !== play.token) return;
+      if (data && data.ok && data.seconds > 0) {
+        play.resume = data.seconds;
+        toast("将从上次进度 " + fmtDur(data.seconds) + " 继续播放", 2200);
+      }
+    }).catch(function () {});
+  }
   function waitForPlayback(token) {
     var tries = 0;
     function tick() {
@@ -1266,13 +1281,13 @@
       tries += 1;
       fetchJson("/api/play-status").then(function (data) {
         if (token !== play.token) return;
-        if (data && data.playing) { settlePlay("playing", "PotPlayer 已开始播放", 1800); startPlayWatch(); return; }
+        if (data && data.playing) { settlePlay("playing", "PotPlayer 已开始播放" + resumeNote(), 1800); startPlayWatch(); return; }
         next();
       }).catch(next);
     }
     function next() {
       if (tries < 40) setTimeout(tick, 300);
-      else settlePlay("", "已交给 PotPlayer 播放（未确认）", 2500);
+      else settlePlay("", "已交给 PotPlayer 播放（未确认）" + resumeNote(), 2500);
     }
     setTimeout(tick, 250);
   }
@@ -1282,6 +1297,7 @@
     play.token += 1;
     var token = play.token;
     play.bvid = item.bvid;
+    play.resume = 0;
     setPlayState("pending");
     document.body.classList.add("busy");
     toast("正在确认会话…", 0);
@@ -1303,10 +1319,12 @@
         // (updated) or only confirmed the current one (unchanged / cached).
         toast(data.sync === "updated" ? "会话已续期并同步 Cookie，已交给 PotPlayer" : "已交给 PotPlayer，等待开始播放…", 0);
         refreshSession();
-        npOpen(item.bvid, pageOfUrl(item.url));
+        var pg = pageOfUrl(item.url);
+        npOpen(item.bvid, pg);
+        noteResume(token, item.bvid, pg);
         var dm = data.danmaku;
         if (dm === "started" || dm === "running" || dm === "external") waitForPlayback(token);
-        else setTimeout(function () { if (token === play.token) settlePlay("", "已交给 PotPlayer 播放", 2200); }, 1500);
+        else setTimeout(function () { if (token === play.token) settlePlay("", "已交给 PotPlayer 播放" + resumeNote(), 2200); }, 1500);
       } else if (data.state === "login-required" || data.state === "expired" ||
                  data.state === "authorization-revoked" || data.state === "pending") {
         play.busy = false;
