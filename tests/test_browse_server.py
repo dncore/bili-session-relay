@@ -677,7 +677,9 @@ class BrowseServerTests(unittest.TestCase):
                        "segOnEnded", "dmFontSize", "dmDensity", "/api/settings",
                        "ICON_REV", "refreshSkeleton", "linear-gradient(to top",
                        "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 33.333vh;",
-                       "NP_HEIGHT_DEFAULT", "npDragStart", "npScrollBy", "ns-resize", "biliBrowseNpHeight", "npSmoothStep",
+                       "NP_HEIGHT_DEFAULT", "npDragStart", "boxScrollBy", "boxSmoothStep", "boxCancelScroll", "scrollableAncestor", "wheelDelta",
+                       "ns-resize", "biliBrowseNpHeight", "npGrip", "np-grip-bar", "aria-expanded", "suppressClick",
+                       "playbtn", ".card.hot .playbtn", "card .thumb, .card .title",
                        "npTabRelated", "npEnsureRelated", "npRelatedRow", "npSearchFor", "np-rel", "np-rel-thumb",
                        "userExpanded", "biliBrowseNpExpanded", "data-topic", "data-tag", 'data-nptab="related"'):
             self.assertIn(needle, text)
@@ -691,6 +693,7 @@ class BrowseServerTests(unittest.TestCase):
         # the playing-now drawer exists exactly once in the markup (singleton)
         self.assertEqual(text.count('id="np"'), 1)
         self.assertEqual(text.count("id=\"npHandle\""), 1)
+        self.assertEqual(text.count('id="npGrip"'), 1)
 
     def test_window_endpoint_and_auto_scale_toggle(self):
         # No keeper attached (manual browse-serve): reported as unavailable.
