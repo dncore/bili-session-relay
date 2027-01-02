@@ -15,6 +15,37 @@ from urllib.parse import urlsplit
 
 COOKIE_PATTERN = re.compile(r'("cookie"\s*:\s*)"(?:[^"\\]|\\.)*"')
 _LOCAL_SERVER = re.compile(r"^http://127\.0\.0\.1:(\d{1,5})/?$")
+# Cookies Bilibili re-issues on every page load (a per-visit id with no auth
+# meaning). A routine session check always sees a fresh value, so a changed
+# b_lsid alone must not count as "the cookie changed" and rewrite the config.
+VOLATILE_COOKIE_NAMES = frozenset({"b_lsid"})
+
+
+def cookie_pairs(header):
+    """Parse a Cookie header into {name: value}."""
+    pairs = {}
+    if not isinstance(header, str):
+        return pairs
+    for part in header.split(";"):
+        part = part.strip()
+        if not part or "=" not in part:
+            continue
+        name, value = part.split("=", 1)
+        name = name.strip()
+        if name:
+            pairs[name] = value.strip()
+    return pairs
+
+
+def cookie_equivalent(old, new):
+    """True when two Cookie headers differ at most in volatile cookies or order."""
+    if old == new:
+        return True
+    left = {k: v for k, v in cookie_pairs(old).items() if k not in VOLATILE_COOKIE_NAMES}
+    right = {k: v for k, v in cookie_pairs(new).items() if k not in VOLATILE_COOKIE_NAMES}
+    if not right:
+        return False
+    return left == right
 
 
 def default_config():
@@ -142,7 +173,7 @@ def sync_config(path, cookie, *, backup_dir):
     path = Path(path)
     original = path.read_text(encoding="utf-8-sig")
     old = _parse_allow_comments(original)
-    if old.get("cookie") == cookie:
+    if cookie_equivalent(old.get("cookie"), cookie):
         return "unchanged"
     updated = rendered_cookie(original, cookie)
     _backup(path, backup_dir, "Bilibili_Config.initial.json")

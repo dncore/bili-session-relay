@@ -26,7 +26,7 @@
 
 | 功能 | 入口 | 说明 |
 | --- | --- | --- |
-| 按需续期 | 播放时自动（两条路径都走） | 专用无头 Chrome 查 `cookie/info`；需要时走 B 站官方换票页，只提交服务端确认过的新会话 |
+| 按需续期 | 播放时自动（两条路径都走） | 专用无头 Chrome 查 `cookie/info`；需要时走 B 站官方换票页，只提交服务端确认过的新会话。列表页 60 秒内重复点击复用上次核对结果（不再拉起无头 Chrome）；只变了 `b_lsid` 这类每次加载都会换的访问 id 不算 Cookie 变化 |
 | 扫码重登 | `login` / 失效时自动弹出 | 小型 Tk 小窗只显示官方二维码 PNG；也可用可见 Chrome 窗口（`login --browser-window`） |
 | Cookie 同步 | 播放时自动 / `export` | 只改 `Bilibili_Config.json` 的 `cookie` 字段，改前自动备份 |
 | 协议入口 | `install-handler` | 用户级 `HKCU\Software\Classes\potplayer`，备份 / 可还原，不需要管理员 |
@@ -103,6 +103,8 @@ docs/CLEAN-ROOM.md     净室说明
 - `install-browser` 把 `potplayer/` 下的扩展复制到 PotPlayer 的 `Extension\Media\PlayParse`，写一份本机专用的 `Bilibili Browser.json`（本地页地址 + 启动命令），在 HKCU 启用扩展，并把 `Positions\CastListNavUrl` 指向本地页。
 - PotPlayer 启动时扩展在后台预热 47292 服务（`--watch-process PotPlayerMini64.exe`：PotPlayer 在就存活，退出约 5 秒后自动退出）；按 F8 打开的「直播/VOD 列表」窗口加载本地页。
 - 在页面上点卡片 → `POST /api/play` → 与路径 A 相同的续期 + 写配置 + 启动弹幕 → 成功后才让 PotPlayer 播放 → 页面轮询 `/api/play-status`，等到 PotPlayer 真的开始播放（解析插件向本地弹幕服务请求字幕的那一刻）才显示「PotPlayer 已开始播放」。
+- **点击后的提示语与开销**：点卡片后先显示「正在确认会话…」。如果 60 秒内已经成功核对过、且会话记录没有变化（`generation` 相同、`verified`、无 `pending`），服务直接复用上次结果（响应带 `cached: true`，几乎瞬间完成，不再启动无头 Chrome）；否则重新走一遍 `maintain()`（本机实测一次约 2–6 秒：起一个专用无头 Chrome → `cookie/info` → 回首页取 cookie / `ac_time_value`）。返回后若 Cookie 真的变化（`sync: "updated"`，例如续期换了票或其它非易变 Cookie 变了）提示「会话已续期并同步 Cookie，已交给 PotPlayer」，否则只提示「已交给 PotPlayer，等待开始播放…」。登录 / 退出 / 核对失败 / 记录变化都会让这个 60 秒窗口立即失效；服务重启后第一次点击总是完整核对。
+- **为什么以前每次都显示「同步 Cookie」**：B 站每次页面加载都会换一个 `b_lsid`（无鉴权含义的访问 id）。会话核对快照里它每次都不同，旧逻辑比较整串 Cookie 时永远不相等 → 每次都判定 `updated` 并重写 `Bilibili_Config.json`。现在比较 Cookie 时忽略 `b_lsid`（`potplayer.cookie_equivalent`），常规核对返回 `unchanged`、不写文件；`SESSDATA` / `bili_jct` / `DedeUserID` 或其它 Cookie 真变了仍算 `updated`。
 - **页头**：纯图标页签（首页 / 动态 / 收藏 / 历史 / 相关）+ 右侧的刷新、设置（齿轮）、账号头像。头像与页签按钮同尺寸（登录后显示 B 站头像，未登录时是占位人像图标）。
 - **账号卡片与退出登录**：点头像弹出卡片，显示昵称、UID、等级、会员标签（如「年度大会员」）和硬币数，以及「退出登录」按钮。点「退出登录」后按钮变成确认文案 +「取消 / 确定退出」两步；确认后调用 `POST /api/logout`：备份加密存档 → 删除本机会话记录 → 清空 `Bilibili_Config.json` 的 `cookie` 字段 → 删除专用 Chrome 配置目录，然后页面刷新回到未登录状态。
 - **未登录直接显示二维码**：打开列表页时若 `/api/session` 为 `login-required`（会话过期、刚退出登录、或还没登录），整页覆盖显示 B 站官方登录二维码（`POST /api/login/qr` 启动，页面每 0.6 秒 `GET /api/login/qr` 轮询状态：等待扫码 / 已扫码待确认 / 已失效自动换码 / 保存会话中）。扫码确认后服务端在同一线程里完成与 `login` 命令相同的保存与配置同步，页面 `location.reload()` 自动进入登录态。「稍后再说」可暂时收起浮层（头像按钮随时可重新打开）；点视频时若会话失效也会直接弹出该浮层。
@@ -357,7 +359,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 
 ## 边界与限制
 
-- **按需续期**：只有点击播放时才检查和续期；长期完全不播放时，服务端可能让刷新令牌本身失效，下一次需要重新扫码。不承诺永不失效，也没有后台保活。
+- **按需续期**：只有点击播放时才检查和续期（列表页同一会话 60 秒内的连续点击复用上一次核对结果，不重复启动无头 Chrome）；长期完全不播放时，服务端可能让刷新令牌本身失效，下一次需要重新扫码。不承诺永不失效，也没有后台保活。
 - **PotPlayer 实例与配置**：通过浏览器按钮触发时，工具会关闭已有 PotPlayer 实例并用 `/new` 重新启动，确保新的 Cookie、弹幕配置和 URL 都被重新读取。手动打开 PotPlayer 或用 `Ctrl+U` 播放时，修改配置后仍需自行重启（fork 的解析插件会热重载 Cookie 文件，但弹幕等设置仍需重启）。
 - **弹幕范围**：仅支持 B 站点播视频的 XML 弹幕；直播弹幕未实现。模式 7/8/9 的高级 / 脚本弹幕会跳过；轨道满时为避免重叠会跳过部分弹幕。官方 CC 字幕接口仅代理白名单内 B 站 HTTPS 域名。
 - **列表页依赖 PotPlayer 未公开的内部行为**（「直播/VOD 列表」窗口、`CastListNavUrl`、`potPlayer.video-click`、`HostExecuteProgram`），PotPlayer 升级可能失效。列表页服务的生命周期跟随 PotPlayer；若服务在 PotPlayer 运行期间被杀掉，重新按 F8 时页面会连不上，重启 PotPlayer 即可恢复。
@@ -388,13 +390,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\potplayer_probe.ps1 -U
 
 ## 测试与致谢
 
-仓库包含离线测试（180 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
+仓库包含离线测试（190 项，`unittest`）与列表页桥接脚本的 Node 单测（13 项）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -q
 node potplayer\test\bilibili_browser.test.mjs
 ```
 
-覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换（含同屏密度缩放行数）、本地 HTTP 服务、本地列表页服务（feed / play / play-status 含时长与 ended 估算 / icons / session 元数据 / logout / 页内二维码接口 / 作者主页与合集系列 / WBI 签名 / `/api/window` 自动缩放开关 / `/api/video` / `/api/comments` / `/api/replies` / `/api/settings`）、列表页扩展安装 / 卸载、窗口几何记忆与自动缩放比例跟随（缩放、平移、手动拖动重锚、工作区夹取、最小化忽略、持久化）、竖屏判定、轻量扫码小窗逻辑、退出登录（存档、配置 cookie、专用配置目录）、页内二维码登录控制器、弹幕样式写入（只改指定字段、保留注释与 cookie、范围校验、备份与 unchanged）与页面设置（onEnded / density 持久化、非法值不落盘）。
+覆盖：续期状态机、配置写入与备份、URL 校验、协议入口、PotPlayer 旧实例关闭与 `/new` 启动、弹幕 / 字幕转换（含同屏密度缩放行数）、本地 HTTP 服务、本地列表页服务（feed / play / play-status 含时长与 ended 估算 / icons / session 元数据 / logout / 页内二维码接口 / 作者主页与合集系列 / WBI 签名 / `/api/window` 自动缩放开关 / `/api/video` / `/api/comments` / `/api/replies` / `/api/settings`）、列表页扩展安装 / 卸载、窗口几何记忆与自动缩放比例跟随（缩放、平移、手动拖动重锚、工作区夹取、最小化忽略、持久化）、竖屏判定、轻量扫码小窗逻辑、退出登录（存档、配置 cookie、专用配置目录）、页内二维码登录控制器、弹幕样式写入（只改指定字段、保留注释与 cookie、范围校验、备份与 unchanged）与页面设置（onEnded / density 持久化、非法值不落盘）、列表页播放流程的 60 秒核对缓存（复用、generation 变化失效、过期、失败不缓存、login/logout 清缓存、pending/unverified/missing 记录不信任、弹幕失败降级为 unavailable）与 Cookie 等价判定（仅 `b_lsid` 不同 → unchanged 且不写文件）。
 
 感谢 **chen310** 的 [BilibiliPotPlayer](https://github.com/chen310/BilibiliPotPlayer)，为本项目提供了兼容目标；致谢不表示原作者认可本项目。接口流程参考 [bilibili-API-collect](https://github.com/pskdje/bilibili-API-collect/blob/main/docs/login/cookie_refresh.md) 的公开文档。详见 [净室说明](docs/CLEAN-ROOM.md)。

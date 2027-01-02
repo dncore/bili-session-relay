@@ -65,7 +65,7 @@
 - **封面渐变**：封面底部 50% 高度加 `linear-gradient(to top, rgba(0,0,0,.82), rgba(0,0,0,.46) 42%, transparent)`（`.thumb::after` z-index 1），`.cstats` / `.dur` 去掉半透明黑底，改为白字 + 软阴影（z-index 2）。
 - **自适应骨架屏**：`showSkeleton()` 先插一张探针卡片量出当前字号 / 列数下的真实高度，再按「窗口高度 − 列表顶部」算行数，单列取行数、双列取行数×2（上限 120），窗口 resize 或切换列数时重算。
 - **窗口位置 / 大小记忆**：PotPlayer 正常退出时会把列表窗口矩形写进 `Positions\BroadcastListX/Y/Width/Height` 并在下次打开时恢复（实测可用）。作为**非正常退出**（被强杀 / 崩溃）的兜底，本地页服务运行时每 0.5 秒观察「直播/VOD 列表」窗口，稳定 1.5 秒后把矩形写入 `state\browse-window.json`，下次服务启动时用它 `SetWindowPos` 还原（最小化时的 -32000 坐标会被忽略）。
-4. **点击播放（含 pending 反馈）**：页面进入 pending —— 被点的卡片高亮并显示转圈遮罩，其余卡片变暗且暂时不可点（防抖），底部提示「正在检查会话并同步 Cookie…」。本地服务调用与 `potplayer://` 协议入口相同的 `maintain()`（专用无头 Chrome 查 `cookie/info` → 续期 / 换票 → 写 `Bilibili_Config.json`），并启动本地弹幕助手（`prepare_danmaku`），返回 `ready` 后页面才发送 `chrome.webview.postMessage({type:'potPlayer.video-click', url})`，卡片变为「已交给 PotPlayer，等待开始播放…」。
+4. **点击播放（含 pending 反馈）**：页面进入 pending —— 被点的卡片高亮并显示转圈遮罩，其余卡片变暗且暂时不可点（防抖），底部提示「正在确认会话…」。本地服务调用与 `potplayer://` 协议入口相同的 `maintain()`（专用无头 Chrome 查 `cookie/info` → 续期 / 换票 → 需要时写 `Bilibili_Config.json`），并启动本地弹幕助手（`prepare_danmaku`），返回 `ready` 后页面才发送 `chrome.webview.postMessage({type:'potPlayer.video-click', url})`：若 Cookie 真的变了（`sync: updated`）提示「会话已续期并同步 Cookie，已交给 PotPlayer」，否则提示「已交给 PotPlayer，等待开始播放…」。**60 秒内再次点击**（会话记录 `generation` 未变、`verified`、无 `pending`）直接复用上次结果（响应 `cached: true`，不再启动无头 Chrome）；登录 / 退出 / 失败 / 记录变化都会清掉这个缓存。Cookie 比较忽略每次页面加载都会换的 `b_lsid`，所以常规核对是 `unchanged`、不重写配置。
    - **与播放器同步的确认**：PotPlayer 的 B 站解析插件一开始播放就会向本地弹幕服务请求字幕（`/subtitle?cid=…`），弹幕服务把这次请求记到 `%LOCALAPPDATA%\BiliSessionRelay\state\danmaku-playback.json`；页面每 0.3 秒查 `/api/play-status`，看到该时间晚于本次续期时间就认为**真的开始播放了** → 提示「PotPlayer 已开始播放」，卡片左上角出现「播放中」角标，其他卡片恢复可点。
    - **回退**：如果弹幕没有启用（拿不到信号），或 12 秒内没有等到播放信号，提示「已交给 PotPlayer 播放（未确认）」并解除 pending。
 5. **会话失效**：`/api/play` 返回 login-required / expired / pending 时，页面直接弹出页内登录二维码（与打开页面时的未登录浮层相同）；登录成功后页面自动刷新进入登录态，再点视频即可。`POST /api/login`（旧的 Tk 小窗路径）仍保留给命令行与兼容调用。
@@ -86,7 +86,7 @@
 | 图标工具栏 | 5 个标签按钮 textContent 为空（纯图标）；`/icons/home.svg` 200 `image/svg+xml`，`/icons/bili` 200 `image/x-icon`（B 站 favicon，4286 字节，缓存到本机） |
 | 单列 → 双列 | 点布局按钮后 `#list.grid2` 生效并写入 localStorage，刷新页面后仍为双列 |
 | Home 键 | 滚动到 210px 时按 Home → 回到顶部（不刷新，卡片数不变）；在顶部再按 Home → 提示「已刷新」，列表重置为 10 张 |
-| pending 反馈（真实 PotPlayer） | 点卡片 +0.29s「正在检查会话并同步 Cookie…」→ +3.11s「已交给 PotPlayer，等待开始播放…」→ +3.87s「PotPlayer 已开始播放」，卡片变为 `card playing`，`/api/play-status` 返回 `playing:true` |
+| pending 反馈（真实 PotPlayer） | 点卡片 +0.29s 弹出「正在确认会话…」（当轮文案为「正在检查会话并同步 Cookie…」，后改为按 `sync` 区分）→ +3.11s「已交给 PotPlayer，等待开始播放…」→ +3.87s「PotPlayer 已开始播放」，卡片变为 `card playing`，`/api/play-status` 返回 `playing:true` |
 | 播放确认信号 | 播放时弹幕服务收到 `/subtitle` 并写出 `state\danmaku-playback.json`；未播放时 `/api/play-status` 为 `playing:false, pending:true` |
 | 自动补页 | 视口 450×1200（比 10 条卡片更高）：首屏自动补到 18 张、scrollHeight 1626 ≥ 1200，底部不再空白 |
 | 设置面板 | 打开面板 → 切双列 → `#list.grid2`；最短时长填 5 → 只剩 ≥ 5 分钟的（最短 5:19）；勾选隐藏竖屏 → 重新拉取并隐藏竖屏；刷新页面后 `biliBrowsePrefs` 仍生效；恢复默认后回到 1 列、无过滤 |

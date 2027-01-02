@@ -675,8 +675,10 @@ class BrowseServerTests(unittest.TestCase):
                        "segOnEnded", "dmFontSize", "dmDensity", "/api/settings",
                        "ICON_REV", "refreshSkeleton", "linear-gradient(to top",
                        "np-pages-toggle", "np.pagesOpen", "pane.scrollTop", "height: 50vh;",
-                       "trigger: 140", "events: 2", "dwell: 80"):
+                       "trigger: 140", "events: 2", "dwell: 80",
+                       "正在确认会话…", "会话已续期并同步 Cookie", 'data.sync === "updated"'):
             self.assertIn(needle, text)
+        self.assertNotIn("正在检查会话并同步 Cookie", text)
         # the playing-now drawer exists exactly once in the markup (singleton)
         self.assertEqual(text.count('id="np"'), 1)
         self.assertEqual(text.count("id=\"npHandle\""), 1)

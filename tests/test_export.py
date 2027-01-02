@@ -114,3 +114,37 @@ class DanmakuConfigTests(unittest.TestCase):
             self.assertEqual(result, 'updated')
             self.assertIn('"server": "http://127.0.0.1:47291"', target.read_text(encoding='utf-8'))
             self.assertEqual((backup / 'Bilibili_Config.before-danmaku.json').read_text(encoding='utf-8'), DANMAKU_BASE)
+
+
+class CookieEquivalenceTests(unittest.TestCase):
+    def test_volatile_blsid_alone_is_not_a_change(self):
+        from relay.potplayer import cookie_equivalent, cookie_pairs, sync_config
+        old = "SESSDATA=a%2Cb; bili_jct=csrf; DedeUserID=42; b_lsid=10A6C894E_1A2D55E2036"
+        new = "SESSDATA=a%2Cb; bili_jct=csrf; DedeUserID=42; b_lsid=57C10910410_1A2D55E3D91"
+        self.assertTrue(cookie_equivalent(old, new))
+        self.assertTrue(cookie_equivalent(new, old))
+        # order does not matter
+        self.assertTrue(cookie_equivalent("a=1; b=2", "b=2; a=1"))
+        # a real auth change or any other cookie change is a change
+        self.assertFalse(cookie_equivalent(old, new.replace("csrf", "csrf2")))
+        self.assertFalse(cookie_equivalent(old, new.replace("bili_jct=csrf; ", "")))
+        self.assertFalse(cookie_equivalent(old, new + "; buvid3=zzz"))
+        self.assertFalse(cookie_equivalent("", new))
+        self.assertFalse(cookie_equivalent(None, "a=1"))
+        self.assertEqual(cookie_pairs("a=1; b=x=y"), {"a": "1", "b": "x=y"})
+
+    def test_sync_config_skips_write_when_only_blsid_differs(self):
+        from relay.potplayer import sync_config
+        import tempfile
+        base = '{\n // keep\n "cookie": "SESSDATA=s; bili_jct=j; DedeUserID=1; b_lsid=OLD",\n "danmaku": {"enable": false}\n}'
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "Bilibili_Config.json"
+            p.write_text(base, encoding="utf-8")
+            backup = Path(d) / "backup"
+            # a fresh b_lsid only -> reported unchanged, file untouched, no backup churn
+            self.assertEqual(sync_config(p, "SESSDATA=s; bili_jct=j; DedeUserID=1; b_lsid=NEW", backup_dir=backup), "unchanged")
+            self.assertEqual(p.read_text(encoding="utf-8"), base)
+            self.assertFalse(backup.exists())
+            # a real change is still written
+            self.assertEqual(sync_config(p, "SESSDATA=s2; bili_jct=j; DedeUserID=1; b_lsid=NEW", backup_dir=backup), "updated")
+            self.assertIn('"cookie": "SESSDATA=s2; bili_jct=j; DedeUserID=1; b_lsid=NEW"', p.read_text(encoding="utf-8"))

@@ -836,10 +836,50 @@ def _browse_cookie(engine):
     return header if isinstance(header, str) else ""
 
 
+# A successful on-demand check is trusted for this many seconds: clicking a few
+# videos in a row (or the auto-next page) then skips the headless-browser check
+# that otherwise costs a few seconds on every click. Any login / logout / failed
+# check clears it, and a change of the vault record (generation) invalidates it.
+BROWSE_PLAY_RECHECK_SECONDS = 60.0
+
+
 def _browse_play_flow(args, base, vault, engine, config):
     """Build the on-demand renewal callbacks used by the local browse page."""
+    checked = {"at": 0.0, "generation": None}
+
+    def forget_check():
+        checked["at"] = 0.0
+        checked["generation"] = None
+
+    def recently_checked():
+        """True when a check succeeded moments ago and the record has not changed since."""
+        if checked["at"] <= 0.0:
+            return False
+        if time.monotonic() - checked["at"] > BROWSE_PLAY_RECHECK_SECONDS:
+            return False
+        try:
+            record = engine.read()
+        except CorruptStore:
+            return False
+        return (record is not None and record.get("verified") is True and record.get("pending") is None
+                and record.get("generation") == checked["generation"])
+
+    def start_danmaku():
+        # Same as the potplayer:// entry: make sure the local danmaku /
+        # subtitle helper is up before PotPlayer opens the video.
+        try:
+            extra = prepare_danmaku(base, config)
+        except Exception:
+            extra = {"danmaku": "unavailable"}
+        return extra if isinstance(extra, dict) else {"danmaku": "started"}
 
     def play(_url):
+        if recently_checked():
+            # Session confirmed a moment ago and unchanged since: skip the
+            # headless-browser round trip, just report the cached outcome.
+            merged = {"state": "ready", "sync": "unchanged", "generation": checked["generation"], "cached": True}
+            merged.update(start_danmaku())
+            return 0, merged
         try:
             from playwright.sync_api import sync_playwright, Error as BrowserError
         except ImportError:
@@ -855,18 +895,16 @@ def _browse_play_flow(args, base, vault, engine, config):
         except (CorruptStore, ValueError):
             return 5, {"state": "invalid-vault"}
         if code == 0 and isinstance(status, dict) and status.get("sync") in {"updated", "unchanged"}:
-            # Same as the potplayer:// entry: make sure the local danmaku /
-            # subtitle helper is up before PotPlayer opens the video.
-            try:
-                extra = prepare_danmaku(base, config)
-            except Exception:
-                extra = {"danmaku": "unavailable"}
+            checked["at"] = time.monotonic()
+            checked["generation"] = status.get("generation")
             merged = dict(status)
-            merged.update(extra if isinstance(extra, dict) else {"danmaku": "started"})
+            merged.update(start_danmaku())
             return code, merged
+        forget_check()
         return code, status
 
     def login():
+        forget_check()
         try:
             from playwright.sync_api import sync_playwright, Error as BrowserError
         except ImportError:
@@ -883,6 +921,7 @@ def _browse_play_flow(args, base, vault, engine, config):
             return 5, {"state": "invalid-vault"}
 
     def logout():
+        forget_check()
         try:
             with instance_lock(base, timeout=args.lock_timeout):
                 return logout_session(base, vault, engine, config, no_sync=args.no_sync)

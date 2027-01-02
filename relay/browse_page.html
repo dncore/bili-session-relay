@@ -1228,7 +1228,7 @@
     play.bvid = item.bvid;
     setPlayState("pending");
     document.body.classList.add("busy");
-    toast("正在检查会话并同步 Cookie…", 0);
+    toast("正在确认会话…", 0);
     fetch("/api/play", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: item.url })
@@ -1243,7 +1243,9 @@
           window.open(item.url, "_blank");
         }
         setPlayState("handed");
-        toast("已交给 PotPlayer，等待开始播放…", 0);
+        // data.sync tells whether the check actually changed the PotPlayer cookie
+        // (updated) or only confirmed the current one (unchanged / cached).
+        toast(data.sync === "updated" ? "会话已续期并同步 Cookie，已交给 PotPlayer" : "已交给 PotPlayer，等待开始播放…", 0);
         refreshSession();
         npOpen(item.bvid, pageOfUrl(item.url));
         var dm = data.danmaku;
