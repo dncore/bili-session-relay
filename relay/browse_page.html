@@ -105,9 +105,9 @@
   #panel, #meCard { position: absolute; right: .5rem; top: calc(100% - .1rem); background: var(--panel); border: 1px solid #2f3337; border-radius: .7rem; padding: .7rem .8rem; display: flex; flex-direction: column; gap: .6rem; box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .5); z-index: 20; font-size: .92rem; }
   /* the settings popover is the one place with a larger type scale: it grew wider to match,
      option labels never wrap, and the explanations are kept to a line or two */
-  #panel { width: min(27rem, calc(100% - 1rem)); padding: .8rem .95rem; gap: .5rem; border-radius: .8rem; font-size: 1.08rem; line-height: 1.45; max-height: calc(100vh - 6.2rem); overflow-y: auto; overscroll-behavior: contain; }
+  #panel { width: min(27rem, calc(100% - 1rem)); padding: .7rem .95rem; gap: .42rem; border-radius: .8rem; font-size: 1.08rem; line-height: 1.45; max-height: calc(100vh - 6.2rem); overflow-y: auto; overscroll-behavior: contain; }
   #meCard { width: 17rem; }
-  .pgroup { display: flex; flex-direction: column; gap: .18rem; }
+  .pgroup { display: flex; flex-direction: column; gap: .1rem; }
   .plabel { color: #a6abb2; font-size: 1rem; font-weight: 600; white-space: nowrap; }
   .pseg { display: flex; gap: .45rem; }
   .pseg button { flex: 1; padding: .36rem .5rem; white-space: nowrap; }
@@ -331,6 +331,7 @@
         <button type="button" data-ended="pause">暂停</button>
         <button type="button" data-ended="next">自动播放下一P</button>
       </div>
+      <label class="pcheck" title="「自动播放下一P」时，当前列表播完接着播相关推荐（默认关闭）"><input type="checkbox" id="autoRelated"> 自动播放关联视频</label>
       <div class="phint" id="onEndedHint">播完接下一P，末P接列表下一个；进度按弹幕请求估算（需启用弹幕，暂停 / 拖动会失准）。</div>
     </div>
     <div class="pgroup">
@@ -458,6 +459,7 @@
   var windowApi = { available: false };
   var segOnEnded = document.getElementById("segOnEnded");
   var onEndedHint = document.getElementById("onEndedHint");
+  var autoRelated = document.getElementById("autoRelated");
   var reportProgress = document.getElementById("reportProgress");
   var dmEnable = document.getElementById("dmEnable");
   var dmFontSize = document.getElementById("dmFontSize");
@@ -476,7 +478,7 @@
   var ICON_REV = "20270102-3";
   var settingsApi = { available: false };
   var settings = {
-    video: { onEnded: "pause", reportProgress: true },
+    video: { onEnded: "pause", reportProgress: true, autoRelated: false },
     danmaku: { enable: true, fontSize: 30, opacity: 0.8, displayArea: 0.8, stayTime: 15, density: 1 }
   };
 
@@ -1295,8 +1297,9 @@
     }
     setTimeout(tick, 250);
   }
-  function playItem(item) {
+  function playItem(item, auto) {
     if (play.busy) return;
+    if (!auto) watch.chain = {};          // a manual pick starts a fresh auto-related chain
     play.busy = true;
     play.token += 1;
     var token = play.token;
@@ -1967,7 +1970,7 @@
   }
 
   // ----- playback watch: end-of-video handling (auto next page / pause) ---------
-  var watch = { timer: 0, endedKey: "", last: null };
+  var watch = { timer: 0, endedKey: "", last: null, chain: {} };
 
   function startPlayWatch() {
     if (watch.timer) return;
@@ -1990,10 +1993,36 @@
     watch.endedKey = key;
     if (settings.video.onEnded !== "next") return;
     var next = nextPlaybackTarget(data);
-    if (!next) { toast("已是最后一个，播放结束", 2000); return; }
-    if (next.page) toast("自动播放下一P：P" + next.page, 1600);
-    else toast("自动播放下一个视频", 1600);
-    playItem(next.item);
+    if (next) {
+      if (next.page) toast("自动播放下一P：P" + next.page, 1600);
+      else toast("自动播放下一个视频", 1600);
+      playItem(next.item);
+      return;
+    }
+    if (settings.video.autoRelated) { playRelatedAfterEnd(data.bvid); return; }
+    toast("已是最后一个，播放结束", 2000);
+  }
+  // 自动播放关联视频（设置里的开关，默认关闭）：列表播完、没有下一P 也没有下一个视频时，
+  // 接着播当前视频的相关推荐（与面板「相关」页签同一份数据）。本次连播里已经播过的会跳过，
+  // 避免在两三个视频之间来回弹。
+  function playRelatedAfterEnd(bvid) {
+    toast("正在查找相关视频…", 0);
+    fetchJson("/api/feed?kind=related&bvid=" + encodeURIComponent(bvid)).then(function (data) {
+      var items = (data && data.ok && data.items) ? data.items : [];
+      var pick = null, spare = null;
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (!it || !it.bvid || it.bvid === bvid) continue;
+        if (!watch.chain[it.bvid]) { pick = it; break; }
+        if (!spare) spare = it;
+      }
+      if (!pick) pick = spare;
+      if (!pick) { toast("没有可播的相关视频，播放结束", 2200); return; }
+      watch.chain[bvid] = true;
+      watch.chain[pick.bvid] = true;
+      toast("自动播放相关视频：" + (pick.title || pick.bvid), 1800);
+      playItem({ bvid: pick.bvid, url: VIDEO_BASE + pick.bvid }, true);
+    }).catch(function () { toast("相关视频加载失败，播放结束", 2200); });
   }
   function nextPlaybackTarget(data) {
     var bvid = data.bvid;
@@ -2036,7 +2065,8 @@
     }).catch(function () { applySettingsToUi(); });
   }
   function videoFrom(v) {
-    return { onEnded: v.onEnded === "next" ? "next" : "pause", reportProgress: v.reportProgress !== false };
+    return { onEnded: v.onEnded === "next" ? "next" : "pause", reportProgress: v.reportProgress !== false,
+             autoRelated: v.autoRelated === true };
   }
   function applySettingsToUi() {
     var d = settings.danmaku || {};
@@ -2047,6 +2077,8 @@
     onEndedHint.hidden = !settingsApi.available;
     reportProgress.checked = settings.video.reportProgress !== false;
     reportProgress.disabled = !settingsApi.available;
+    autoRelated.checked = settings.video.autoRelated === true;
+    autoRelated.disabled = !settingsApi.available;
     dmEnable.disabled = !settingsApi.available;
     dmEnable.checked = !!d.enable;
     function range(input, valEl, value, text) {
@@ -2380,6 +2412,12 @@
     applySettingsToUi();
     queueSettings({ video: { onEnded: value } });
     toast(value === "next" ? "播放完后：自动播放下一P" : "播放完后：暂停", 1200);
+  });
+  autoRelated.addEventListener("change", function () {
+    if (!settingsApi.available) return;
+    settings.video.autoRelated = !!autoRelated.checked;
+    queueSettings({ video: { autoRelated: settings.video.autoRelated } });
+    toast(settings.video.autoRelated ? "播完列表后会自动播放关联视频" : "已关闭自动播放关联视频", 1600);
   });
   reportProgress.addEventListener("change", function () {
     if (!settingsApi.available) return;

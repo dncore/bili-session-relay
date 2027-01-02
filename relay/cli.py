@@ -980,7 +980,11 @@ def read_browse_prefs(base):
     report = data.get("reportProgress")
     if not isinstance(report, bool):
         report = True
-    return {"onEnded": on_ended, "density": round(float(density), 3), "reportProgress": report}
+    related = data.get("autoRelated")
+    if not isinstance(related, bool):
+        related = False                     # off unless the user switches it on
+    return {"onEnded": on_ended, "density": round(float(density), 3), "reportProgress": report,
+            "autoRelated": related}
 
 
 def write_browse_prefs(base, prefs):
@@ -997,7 +1001,8 @@ def browse_settings(base, config):
     danmaku = read_danmaku_settings(config) if config is not None else None
     danmaku = danmaku or DANMAKU_FALLBACK
     return {
-        "video": {"onEnded": prefs["onEnded"], "reportProgress": prefs["reportProgress"]},
+        "video": {"onEnded": prefs["onEnded"], "reportProgress": prefs["reportProgress"],
+                  "autoRelated": prefs["autoRelated"]},
         "danmaku": {
             "enable": bool(danmaku["enable"]),
             "font": danmaku["font"],
@@ -1040,6 +1045,13 @@ def update_browse_settings(base, config, payload):
             raise ValueError("Invalid reportProgress")
         if prefs["reportProgress"] != value:
             prefs["reportProgress"] = value
+            changed_prefs = True
+    if video is not None and "autoRelated" in video:
+        value = video.get("autoRelated")
+        if not isinstance(value, bool):
+            raise ValueError("Invalid autoRelated")
+        if prefs["autoRelated"] != value:
+            prefs["autoRelated"] = value
             changed_prefs = True
     style_updates = {}
     if danmaku is not None:

@@ -697,8 +697,12 @@ class BrowseServerTests(unittest.TestCase):
                        "noteResume", "/api/resume", "将从上次进度 ", "resumeNote()", '\"PotPlayer 已开始播放\" + resumeNote()',
                        "play.resume = 0;",
                        # settings: the progress sync switch
-                       'id="reportProgress"', "同步观看进度到 B 站账号", "videoFrom(", 'video: { onEnded: "pause", reportProgress: true }',
-                       "queueSettings({ video: { reportProgress:"):
+                       'id="reportProgress"', "同步观看进度到 B 站账号", "videoFrom(", 'video: { onEnded: "pause", reportProgress: true, autoRelated: false }',
+                       "queueSettings({ video: { reportProgress:",
+                       # settings: the auto-play related videos switch (default off)
+                       'id="autoRelated"', "自动播放关联视频", "autoRelated: v.autoRelated === true",
+                       "playRelatedAfterEnd", "自动播放相关视频：", "没有可播的相关视频，播放结束",
+                       "queueSettings({ video: { autoRelated:"):
             self.assertIn(needle, text)
         # the old small-print copy (long sentences, labels that wrapped) is gone
         for gone in ("留空为不限", "跟随 PotPlayer 主窗口", "竖屏按视频画幅判断",
